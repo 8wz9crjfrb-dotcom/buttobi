@@ -1053,7 +1053,7 @@ export class BaseballScreen {
     const id = g.pitcher.charId;
     const r = bbRep(id);
     // 変化球を1行ずつ：曲がる向きの矢印（バッターから見た向き）と、曲がる大きさ（●の数）。重ならないように並べる
-    const maxShift = 0.32;
+    const maxShift = 0.26;
     let rows = '';
     for (const kind of r.pitches) {
       if (kind === 'straight') continue;
