@@ -7099,25 +7099,3 @@ table.rec td:first-child {
   12% { opacity: 1; }
   100% { opacity: 0; }
 }
-.bb-sure {
-  position: absolute;
-  left: 50%;
-  top: 24%;
-  transform: translateX(-50%);
-  opacity: 0;
-  pointer-events: none;
-  font-size: 34px;
-  font-weight: 900;
-  white-space: nowrap;
-  color: #ffe14d;
-  text-shadow: 0 0 12px rgba(255, 170, 0, 0.9), 0 3px 0 #b36b00, 0 0 2px #000;
-}
-.bb-sure.show {
-  animation: bbSure 1.8s ease-out;
-}
-@keyframes bbSure {
-  0% { opacity: 0; transform: translateX(-50%) scale(2.2); }
-  15% { opacity: 1; transform: translateX(-50%) scale(1); }
-  75% { opacity: 1; transform: translateX(-50%) scale(1.05); }
-  100% { opacity: 0; transform: translateX(-50%) scale(1.1); }
-}

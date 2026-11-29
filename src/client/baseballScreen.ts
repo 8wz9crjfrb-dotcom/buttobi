@@ -30,6 +30,8 @@ export interface BBHooks {
 const FIELD_GREEN = 0x4caf50;
 /** 打つ側から見た球の、手元でゆっくりにする強さ（0 = 補正なし） */
 const BB_VIS_EASE = 0.35;
+/** 確定演出を出すホームラン：フェンスの上をこの高さ（m）以上で越える当たり */
+const BIG_HOMER_H = 11;
 const DIRT = 0xc6925c;
 
 function flatMat(color: number): THREE.MeshLambertMaterial {
@@ -336,7 +338,6 @@ export class BaseballScreen {
       <div class="bb-auto"></div>
       <div class="bb-timing"></div>
       <div class="bb-flash"></div>
-      <div class="bb-sure">ホームラン確定！</div>
       <div class="bb-msg"></div>
       <div class="bb-help"></div>`;
     uiRoot.appendChild(this.ui);
@@ -593,17 +594,15 @@ export class BaseballScreen {
         this.showSpeed();
         this.showTiming();
         // ホームラン確定の演出：打った瞬間に分かる（金色の光・文字・軌跡）
-        if (this.game.play?.kind === 'homer') {
-          this.homerFx = this.game.play.id;
+        // 確定演出は、明らかに大きなホームラン（フェンスの上を高く越える）のときだけ。ぎりぎりのホームランはふつうどおり
+        const pl0 = this.game.play;
+        if (pl0?.kind === 'homer' && this.game.playBall(pl0.end).y >= BIG_HOMER_H) {
+          this.homerFx = pl0.id;
           this.hooks.sound('homerSure');
           const fl = this.ui.querySelector<HTMLElement>('.bb-flash')!;
           fl.classList.remove('show');
           void fl.offsetWidth;
           fl.classList.add('show');
-          const t = this.ui.querySelector<HTMLElement>('.bb-sure')!;
-          t.classList.remove('show');
-          void t.offsetWidth;
-          t.classList.add('show');
         }
         break;
       }
@@ -1056,6 +1055,12 @@ export class BaseballScreen {
       cp.set(0, 30, -20);
       look.set(0, 0, 17);
       fov = 46;
+    } else if (pl && this.homerFx === pl.id && g.playT < 80) {
+      // 大きなホームラン：ホームベースのそばの低い所から、高く上がっていく打球を見上げる
+      const b = g.hitBall;
+      cp.set(-2.6, 0.7, -4.5);
+      look.set(b.x, b.y, b.z);
+      fov = 58 - Math.min(20, g.playT * 0.3);
     } else if (g.phase === 'hit' || (g.phase === 'result' && g.hitBall.speed > 0 && g.lastResult !== 'walk' && g.lastResult !== 'hbp' && g.lastResult !== 'strikeout')) {
       const b = g.hitBall;
       cp.set(b.x * 0.4, 7 + b.y * 0.3, -9 + b.z * 0.35);
