@@ -2283,7 +2283,7 @@ function showMenu(sub: 'solo' | 'multi' | null = null): void {
       on('solo', () => showMenu('solo'));
       on('multi', () => showMenu('multi'));
       on('m-back', () => showMenu());
-      on('cpu', showLocalSetup);
+      on('cpu', () => showLocalSetup());
       on('horde', () => showCharSelect({ title: '100人組手：キャラを選ぶ', slot: 0, current: settings.charId, nextLabel: 'はじめる', onBack: () => showMenu('solo'), onNext: () => startHorde() }));
       on('training', () => showCharSelect({ title: '練習モード：キャラを選ぶ', slot: 0, current: settings.charId, nextLabel: 'つぎへ', onBack: () => showMenu('solo'), onNext: () => showTrainingSetup() }));
       if (online) {
