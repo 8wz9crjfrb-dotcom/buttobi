@@ -1063,10 +1063,12 @@ export class BaseballScreen {
     if (pl && batR && pl.kind !== 'foul') {
       const at = this.runnerAt(batR.from, batR.to, g.playT);
       const v = new THREE.Vector3(at.x, 2.2, at.z).project(this.camera);
-      const out = !!batR.out && g.playT >= pl.end;
+      // アウトになる人は、アウトが決まった瞬間（フライを捕った・送球が届いた）から「アウト」。それまでは「○塁へ！」（セーフとは出さない）
+      const outAt = (r: (typeof pl.runners)[number]) => (pl.kind === 'catch' && r.from < 0 ? pl.tf : pl.relayTo === r.to && r.from < 0 && pl.relayArrive !== undefined ? pl.relayArrive : pl.throwArrive);
+      const out = !!batR.out && g.playT >= outAt(batR);
       if (v.z < 1 && g.playT > BB.runStart && !(at.done && g.playT > pl.end + 30)) {
         const name = ['1塁', '2塁', '3塁', 'ホーム'][batR.to];
-        const text = out ? 'アウト' : at.done ? `${name}セーフ` : `${name}へ！`;
+        const text = out ? 'アウト' : at.done && !batR.out ? `${name}セーフ` : `${name}へ！`;
         if (lab.textContent !== text) lab.textContent = text;
         lab.classList.toggle('out', out);
         lab.style.left = `${((v.x + 1) / 2) * (this.ui.clientWidth || window.innerWidth)}px`;
@@ -1076,7 +1078,8 @@ export class BaseballScreen {
       // 上の塁の表示：今この瞬間に塁に着いている走者
       const lit = [false, false, false];
       for (const r of pl.runners) {
-        if (r.out && g.playT >= pl.end) continue;
+        // アウトになる人の塁は光らせない
+        if (r.out) continue;
         const a = this.runnerAt(r.from, r.to, g.playT, r.start);
         if (a.done && r.to < 3) lit[r.to] = true;
         else if (!a.done && r.from >= 0 && g.playT <= BB.runStart) lit[r.from] = true;
