@@ -28,6 +28,8 @@ export interface BBHooks {
 }
 
 const FIELD_GREEN = 0x4caf50;
+/** 打つ側から見た球の、手元でゆっくりにする強さ（0 = 補正なし） */
+const BB_VIS_EASE = 0.35;
 const DIRT = 0xc6925c;
 
 function flatMat(color: number): THREE.MeshLambertMaterial {
@@ -642,6 +644,14 @@ export class BaseballScreen {
     this.msgT = 1.4;
   }
 
+  /** 打つ側から見た球の進み方（はじめは少し速く、手元で少しゆっくり。0 と ホームベースに着く時は同じ） */
+  private visT(t: number): number {
+    const F = this.game.pitchF;
+    if (t <= 0 || t >= F) return t;
+    const u = t / F;
+    return F * (u + BB_VIS_EASE * u * (1 - u));
+  }
+
   /** 守備位置につくキャラ：守るチームのピッチャー以外の人から順に、足りなければ試合に出ていないキャラ */
   private fieldChars(): { charId: string; costume?: string; team: number }[] {
     const g = this.game;
@@ -853,7 +863,9 @@ export class BaseballScreen {
     const pl = g.play && (g.phase === 'hit' || g.phase === 'result') ? g.play : null;
     if (!g.finished || g.phase === 'end') this.updateFieldAndRunners(pl, g.playT, dt, pose);
     // ボール
-    const bp = pl ? this.playBallPos(pl, g.playT) : g.ballPos;
+    // 打つ側から見ると、近づく球は遠近で手元ほど速く見えるので、見た目だけ手元で少しゆっくりにする（ホームベースに着く時は同じ）
+    const batView = this.role === 'bat' || this.watchBat;
+    const bp = pl ? this.playBallPos(pl, g.playT) : batView && g.phase === 'pitch' && g.windup <= 0 && g.pitchT <= g.pitchF ? g.pitchPos(this.visT(g.pitchT)) : g.ballPos;
     const showBall = g.phase === 'pitch' || g.phase === 'call' || g.phase === 'hit' || (g.phase === 'result' && !!g.hitBall.speed && g.lastResult !== 'walk' && g.lastResult !== 'hbp' && g.lastResult !== 'strikeout');
     this.ball.visible = showBall && !g.ballHidden;
     this.ballShadow.visible = showBall && !g.ballHidden;
@@ -930,7 +942,7 @@ export class BaseballScreen {
     if (showArrive) {
       const t = g.windup > 0 ? 0 : Math.min(1, Math.max(0, g.pitchT - (predict ? 0 : showAt)) / Math.max(1, g.pitchF - (predict ? 0 : showAt)));
       // 黄色い丸は、今の球の高さ・左右に合わせて動く（変化球は途中から丸も曲がる）。「予測」のときだけ来る所を先に出す
-      const now = predict ? g.pitchInfo() : g.pitchPos(Math.min(g.pitchT, g.pitchF));
+      const now = predict ? g.pitchInfo() : g.pitchPos(this.visT(Math.min(g.pitchT, g.pitchF)));
       // バグ球：丸もずれる
       const off = g.pitchSkill === 'bug' ? g.fakeOff : { x: 0, y: 0 };
       this.arrive.position.set(now.x + off.x, now.y + off.y, 0);
@@ -1016,6 +1028,7 @@ export class BaseballScreen {
         for (const m of this.trail) m.visible = false;
       } else this.ball.scale.setScalar(1);
     } else this.ball.scale.setScalar(1);
+    this.ui.querySelector<HTMLElement>('.bb-help')!.classList.toggle('gone', this.time - this.helpAt > 5);
     // 投げる番：時間が来ると自動で投げるので、残り10秒からカウントダウンを出す
     const auto = this.ui.querySelector<HTMLElement>('.bb-auto')!;
     const autoSec = Math.ceil(g.timer / 60);
@@ -1099,6 +1112,9 @@ export class BaseballScreen {
   }
 
   private lastKey = '';
+  private helpHtml = '';
+  private helpAt = 0;
+  private helpCount = new Map<string, number>();
   private updateUi(force: boolean): void {
     const g = this.game;
     if (this.msgT > 0) {
@@ -1142,7 +1158,7 @@ export class BaseballScreen {
       : `<span>投 ${esc(g.pitcher.name)}（${esc(getCharacter(g.pitcher.charId).name)}）固有${sk(g.pitcher.slot)}</span><span>打 ${esc(g.batter.name)}（${esc(getCharacter(g.batter.charId).name)}）固有${sk(g.batter.slot)}</span>`;
     this.ui.querySelector<HTMLElement>('.bb-rep')!.innerHTML = g.finished ? '' : this.repHtml();
     const help = this.ui.querySelector<HTMLElement>('.bb-help')!;
-    help.innerHTML =
+    const helpHtml =
       role === 'bat'
         ? 'あなたが打つ番：画面を<b>指でなぞってバット</b>を球に合わせ、<b>指を離すと振る</b>（紫が当たる所・緑の丸が芯。黄色の丸は球の位置で、中の球の回転で球種が分かる）'
         : role === 'pitch'
@@ -1154,6 +1170,14 @@ export class BaseballScreen {
             : this.watchBat
               ? `味方の<b>${esc(g.batter.name)}</b>が打っています（あなたの打席を待っています）`
               : `味方の<b>${esc(g.pitcher.name)}</b>が投げています（ピッチャーはイニングごとに交代）`;
+    // 説明は出るたびに5秒だけ。同じ説明は1試合に2回まで（慣れたら邪魔にならないように）
+    if (helpHtml !== this.helpHtml) {
+      this.helpHtml = helpHtml;
+      const n = (this.helpCount.get(helpHtml) ?? 0) + 1;
+      this.helpCount.set(helpHtml, n);
+      help.innerHTML = n <= 2 ? helpHtml : '';
+      this.helpAt = this.time;
+    }
     const pick = this.ui.querySelector<HTMLElement>('.bb-pick')!;
     pick.classList.toggle('show', picking);
     // 持ち球だけ出す。得意球には★

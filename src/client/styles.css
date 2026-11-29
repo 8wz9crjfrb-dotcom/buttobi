@@ -7049,3 +7049,10 @@ table.rec td:first-child {
 .bb-auto.hurry b {
   color: #ff5a5a;
 }
+/* 野球：説明は少しして消える */
+.bb-help {
+  transition: opacity 0.5s;
+}
+.bb-help.gone {
+  opacity: 0;
+}
