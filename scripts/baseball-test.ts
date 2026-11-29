@@ -56,18 +56,26 @@ const pitchAt = (x: number, y: number) => (g: Baseball) => {
   }
   check('4ボールでフォアボール（1塁へ）', g.lastResult === 'walk' && g.bases[0]);
 }
-// ---- 1イニング3打席で攻守交代（アウトの数では交代しない）
+// ---- 3アウトで攻守交代（ヒットやフォアボールでは交代しない）
 {
   const g = new Baseball(setup(2));
   const firstBatTeam = g.half;
+  // 1人目はフォアボールで出塁（アウトにならないので交代しない）
+  for (let i = 0; i < 4; i++) {
+    until(g, () => g.phase === 'call', pitchAt(-0.6, 1.5));
+    until(g, () => g.phase !== 'call');
+  }
+  until(g, () => g.phase === 'ready' || g.phase === 'change');
+  check('フォアボールでは交代しない', g.phase === 'ready' && g.half === firstBatTeam && g.bases[0]);
   for (let pa = 0; pa < 3; pa++) {
+    check(`${pa}アウトでは交代しない`, g.half === firstBatTeam && g.outs === pa);
     for (let i = 0; i < 3; i++) {
       until(g, () => g.phase === 'call', pitchAt(0, 0.8));
       until(g, () => g.phase !== 'call');
     }
     until(g, () => g.phase === 'ready' || g.phase === 'change');
   }
-  check('3打席で攻守交代（表 → 裏）', g.phase === 'change' && g.half === 1 - firstBatTeam && g.pa === 0 && g.outs === 0, `${g.phase} half=${g.half}`);
+  check('3アウトで攻守交代（表 → 裏）', g.phase === 'change' && g.half === 1 - firstBatTeam && g.pa === 0 && g.outs === 0, `${g.phase} half=${g.half}`);
   check('交代すると塁は空になる', !g.bases.some(Boolean));
 }
 // ---- 打つ：ミートの丸を球に合わせて、ちょうどのタイミングで振ると前に飛ぶ

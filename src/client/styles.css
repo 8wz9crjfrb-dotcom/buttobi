@@ -6505,9 +6505,6 @@ table.rec td:first-child {
   left: 27px;
   top: 15px;
 }
-.bb-pa {
-  font-size: 11px;
-}
 .bb-matchup {
   position: absolute;
   top: calc(64px + var(--safe-t));

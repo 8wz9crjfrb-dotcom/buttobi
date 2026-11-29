@@ -313,7 +313,7 @@ export class BaseballScreen {
     this.ui.className = 'bb-ui';
     this.ui.innerHTML = `
       <div class="bb-board"><div class="bb-inn"></div><div class="bb-teams"></div></div>
-      <div class="bb-count"><div class="bb-bso"></div><div class="bb-bases"><i class="b2"></i><i class="b3"></i><i class="b1"></i></div><div class="bb-pa"></div></div>
+      <div class="bb-count"><div class="bb-bso"></div><div class="bb-bases"><i class="b2"></i><i class="b3"></i><i class="b1"></i></div></div>
       <div class="bb-matchup"></div>
       <div class="bb-speed"></div>
       <div class="bb-pick"><div class="bb-pick-ball"></div>${PITCH_KINDS.map((k) => `<i class="bb-ray" data-ray="${k}"></i><button type="button" data-pk="${k}"><b>${PITCH_NAMES[k]}</b><small></small></button>`).join('')}</div>
@@ -794,13 +794,12 @@ export class BaseballScreen {
       .map((t) => `<div class="${g.half === t ? 'atbat' : ''}" style="--tc:${col(t)}"><span>${esc(names[t])}</span><b>${g.score[t]}</b></div>`)
       .join('');
     const dots = (n: number, max: number, cls: string) => Array.from({ length: max }, (_, i) => `<i class="${i < n ? cls : ''}"></i>`).join('');
-    this.ui.querySelector<HTMLElement>('.bb-bso')!.innerHTML = `<div><span>B</span>${dots(g.balls, 3, 'b')}</div><div><span>S</span>${dots(g.strikes, 2, 's')}</div><div><span>O</span>${dots(g.outs, 3, 'o')}</div>`;
+    this.ui.querySelector<HTMLElement>('.bb-bso')!.innerHTML = `<div><span>B</span>${dots(g.balls, 3, 'b')}</div><div><span>S</span>${dots(g.strikes, 2, 's')}</div><div><span>O</span>${dots(g.outs, 2, 'o')}</div>`;
     const bases = this.ui.querySelectorAll<HTMLElement>('.bb-bases i');
     bases.forEach((el) => {
       const i = el.classList.contains('b1') ? 0 : el.classList.contains('b2') ? 1 : 2;
       el.classList.toggle('on', g.bases[i]);
     });
-    this.ui.querySelector<HTMLElement>('.bb-pa')!.textContent = `打席 ${Math.min(g.pa + 1, BB.paPerHalf)}/${BB.paPerHalf}`;
     // 固有技の残り回数（お互いに見える）
     const sk = (slot: number) => `<span class="bb-dots">${Array.from({ length: BB.skillUses }, (_, i) => `<i class="${i < g.skillsLeft(slot) ? 'on' : ''}"></i>`).join('')}</span>`;
     this.ui.querySelector<HTMLElement>('.bb-matchup')!.innerHTML = g.finished

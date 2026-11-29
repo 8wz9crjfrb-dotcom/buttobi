@@ -2,7 +2,7 @@
 // 画面に依存しない決まった計算（同じ入力なら同じ結果）なので、あとでオンライン対戦にも使える。
 //
 // 座標（メートル）：ホームベースが原点。z = ピッチャーの方（外野）、x = 横（キャッチャーから見て右が +）、y = 高さ。
-// 1イニングは表（チーム0が打つ）と裏（チーム1が打つ）で、どちらも3打席で攻守交代（アウトの数では交代しない）。
+// 1イニングは表（チーム0が打つ）と裏（チーム1が打つ）で、どちらも3アウトで攻守交代。
 
 import { Rng } from './rng';
 import type { InputState } from './types';
@@ -166,7 +166,7 @@ export const BB = {
   /** ファウルになる角度（度） */
   foulDeg: 45,
   /** 1イニングの打席の数（チームごと） */
-  paPerHalf: 3,
+  outsPerHalf: 3,
   /** 間の時間（フレーム） */
   readyT: 50,
   aimMax: 12 * 60,
@@ -859,7 +859,7 @@ export class Baseball {
     const last = this.inning >= this.setup.innings;
     // サヨナラ：最終回の裏に、後攻のチームが勝ち越したら終わり
     if (last && this.half === 1 && this.score[1] > this.score[0]) return this.endGame();
-    if (this.pa < BB.paPerHalf) {
+    if (this.outs < BB.outsPerHalf) {
       this.toReady();
       return;
     }
