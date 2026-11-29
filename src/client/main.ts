@@ -514,7 +514,7 @@ function showBaseballPause(): void {
     `<h2 style="text-align:center">${bbOnline ? 'メニュー（試合は続いています）' : 'ポーズ'}</h2>
      <div class="menu-grid">
        <button class="btn primary" id="resume">${bbOnline ? 'もどる' : '続ける'}</button>
-       <button class="btn" id="moves">野球の性能</button>
+       <button class="btn" id="moves">${esc(getCharacter(me?.charId ?? settings.charId).name)}の性能</button>
        <button class="btn" id="quit">${bbOnline ? 'ルームから抜ける' : '試合をやめる'}</button>
      </div>
      <div class="setup-grid pause-opts">
@@ -571,7 +571,7 @@ function openBaseballInfo(charId: string): void {
   const el = document.createElement('div');
   el.className = 'modal';
   el.innerHTML = `<div class="modal-box">
-      <h3>${esc(getCharacter(charId).name)}の野球の性能</h3>
+      <h3>${esc(getCharacter(charId).name)}の性能</h3>
       <div class="modal-body">${bbStatsHtml(charId)}</div>
       <div class="footer"><button class="btn primary" data-close>閉じる</button></div>
     </div>`;

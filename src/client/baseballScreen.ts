@@ -326,6 +326,7 @@ export class BaseballScreen {
       <div class="bb-drag"></div>
       <button type="button" class="bb-bskill"></button>
       <div class="bb-rep"></div>
+      <div class="bb-runlabel"></div>
       <div class="bb-msg"></div>
       <div class="bb-help"></div>`;
     uiRoot.appendChild(this.ui);
@@ -894,7 +895,14 @@ export class BaseballScreen {
     const cp = new THREE.Vector3();
     const look = new THREE.Vector3();
     let fov = 45;
-    if (g.phase === 'hit' || (g.phase === 'result' && g.hitBall.speed > 0 && g.lastResult !== 'walk' && g.lastResult !== 'hbp' && g.lastResult !== 'strikeout')) {
+    let pitcherCam = false;
+    // 球を捕ったあと（ホームランはダイヤモンドを回るころ）は、内野全体を上から見て、走者がどこまで行くか分かるようにする
+    const diamond = !!pl && pl.kind !== 'foul' && g.playT >= (pl.kind === 'homer' ? pl.end + 40 : pl.tf + 8);
+    if (diamond) {
+      cp.set(0, 30, -20);
+      look.set(0, 0, 17);
+      fov = 46;
+    } else if (g.phase === 'hit' || (g.phase === 'result' && g.hitBall.speed > 0 && g.lastResult !== 'walk' && g.lastResult !== 'hbp' && g.lastResult !== 'strikeout')) {
       const b = g.hitBall;
       cp.set(b.x * 0.4, 7 + b.y * 0.3, -9 + b.z * 0.35);
       look.set(b.x, Math.max(1, b.y * 0.8), b.z);
@@ -904,6 +912,7 @@ export class BaseballScreen {
       cp.set(0.75, 2.35, BB.releaseZ + 2.6);
       look.set(0, 0.85, 0);
       fov = 12;
+      pitcherCam = true;
     } else {
       // キャッチャーの少し後ろ・バッターの肩ごしに、ピッチャーを見る
       cp.set(-0.25, 1.45, -3.2);
@@ -924,6 +933,66 @@ export class BaseballScreen {
     }
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
+    // ピッチャー視点：ストライクゾーンを大きく見るため遠くを拡大しているので、ピッチャー本人は画面の左下に、全身が入る大きさで置く。
+    // 投げた球は、その手元から出てくるように見せる
+    const pm = this.models.get(g.pitcher.slot)?.model;
+    if (pm && pitcherCam && pm.root.visible && g.phase !== 'hit' && g.phase !== 'result') {
+      const cam = this.camera;
+      cam.updateMatrixWorld();
+      const fwd = new THREE.Vector3();
+      cam.getWorldDirection(fwd);
+      const right = new THREE.Vector3().crossVectors(fwd, cam.up).normalize();
+      const up = new THREE.Vector3().crossVectors(right, fwd).normalize();
+      const d = 5;
+      const halfH = d * Math.tan(((cam.fov / 2) * Math.PI) / 180);
+      const halfW = halfH * cam.aspect;
+      const sc = (halfH * 1.05) / 1.7;
+      const pos = cam.position.clone().addScaledVector(fwd, d).addScaledVector(right, -halfW * 0.6).addScaledVector(up, -halfH * 0.98);
+      pm.root.position.copy(pos);
+      pm.root.scale.setScalar(sc);
+      // 本当の球の位置はカメラのすぐ前（ピッチャーの本当の位置）から始まるので、カメラから 12m 離れるまでは手元から寄せていく
+      const real = this.ball.position.clone();
+      const dr = cam.position.distanceTo(real);
+      if (g.phase === 'pitch' && g.windup <= 0 && dr < 12) {
+        const hand = pos.clone().addScaledVector(up, 1.35 * sc).addScaledVector(right, 0.25 * sc);
+        const k = Math.max(0, Math.min(1, (dr - 2.6) / (12 - 2.6)));
+        this.ball.position.lerpVectors(hand, real, k);
+        // 見かけの大きさは 12m 先の球と同じくらいにする
+        this.ball.scale.setScalar(cam.position.distanceTo(this.ball.position) / 12);
+        for (const m of this.trail) m.visible = false;
+      } else this.ball.scale.setScalar(1);
+    } else this.ball.scale.setScalar(1);
+    // 打った人の頭の上に、何塁まで走るか。上の塁の表示も、走者が着いた塁から光る
+    const lab = this.ui.querySelector<HTMLElement>('.bb-runlabel')!;
+    const batR = pl?.runners.find((r) => r.from === -1);
+    let showLab = false;
+    if (pl && batR && pl.kind !== 'foul') {
+      const at = this.runnerAt(batR.from, batR.to, g.playT);
+      const v = new THREE.Vector3(at.x, 2.2, at.z).project(this.camera);
+      const out = !!batR.out && g.playT >= pl.end;
+      if (v.z < 1 && g.playT > BB.runStart && !(at.done && g.playT > pl.end + 30)) {
+        const name = ['1塁', '2塁', '3塁', 'ホーム'][batR.to];
+        const text = out ? 'アウト' : at.done ? `${name}セーフ` : `${name}へ！`;
+        if (lab.textContent !== text) lab.textContent = text;
+        lab.classList.toggle('out', out);
+        lab.style.left = `${((v.x + 1) / 2) * (this.ui.clientWidth || window.innerWidth)}px`;
+        lab.style.top = `${((1 - v.y) / 2) * (this.ui.clientHeight || window.innerHeight)}px`;
+        showLab = true;
+      }
+      // 上の塁の表示：今この瞬間に塁に着いている走者
+      const lit = [false, false, false];
+      for (const r of pl.runners) {
+        if (r.out && g.playT >= pl.end) continue;
+        const a = this.runnerAt(r.from, r.to, g.playT);
+        if (a.done && r.to < 3) lit[r.to] = true;
+        else if (!a.done && r.from >= 0 && g.playT <= BB.runStart) lit[r.from] = true;
+      }
+      this.ui.querySelectorAll<HTMLElement>('.bb-bases i').forEach((el) => {
+        const i = el.classList.contains('b1') ? 0 : el.classList.contains('b2') ? 1 : 2;
+        el.classList.toggle('on', lit[i]);
+      });
+    }
+    lab.classList.toggle('show', showLab);
     // ピッチャーの頭の上：持ち球と曲がる量（打つときだけ）
     const rep = this.ui.querySelector<HTMLElement>('.bb-rep')!;
     const showRep = (role === 'bat' || this.watchBat) && (g.phase === 'ready' || g.phase === 'aim' || (g.phase === 'pitch' && g.windup > 0));
