@@ -8,6 +8,7 @@ import { Baseball, BASES, BAT_SKILLS, BB, FIELD_POS, bbHand, handText, skillBase
 import { BTN_A, BTN_B } from '../shared/types';
 import type { InputState, ViewFighter } from '../shared/types';
 import { FighterModel } from './fighterModel';
+import { Stadium } from './stadium';
 
 /** 野球のスタジアム（種類はあとで増やす） */
 export const STADIUMS: { id: string; name: string; desc: string; thumb: string }[] = [
@@ -27,7 +28,6 @@ export interface BBHooks {
   send?: (m: { k: 'throw' | 'swing' | 'take' | 'bskill'; x?: number; y?: number; at?: number; kind?: string; skill?: boolean }) => void;
 }
 
-const FIELD_GREEN = 0x4caf50;
 /** 打つ側から見た球の、手元でゆっくりにする強さ（0 = 補正なし） */
 const BB_VIS_EASE = 0.35;
 /**
@@ -45,15 +45,10 @@ function uniformModel(charId: string, team: number): FighterModel {
 
 /** 確定演出を出すホームラン：フェンスの上をこの高さ（m）以上で越える当たり */
 const BIG_HOMER_H = 11;
-const DIRT = 0xc6925c;
-
-function flatMat(color: number): THREE.MeshLambertMaterial {
-  return new THREE.MeshLambertMaterial({ color });
-}
 
 export class BaseballScreen {
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 400);
+  readonly camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 700);
   game: Baseball;
   private cpu: BBCpu;
   readonly mySlot: number;
@@ -107,121 +102,30 @@ export class BaseballScreen {
   private trail: THREE.Mesh[] = [];
   private trailPos: THREE.Vector3[] = [];
   private ended = false;
+  private stadium: Stadium;
+  /** 大型ビジョンに「HOME RUN」を出しておく残り時間（秒） */
+  private boardBigT = 0;
+  private boardBig = '';
 
   constructor(setup: BBSetup, mySlot: number, hooks: BBHooks, uiRoot: HTMLElement) {
     this.game = new Baseball(setup);
     this.cpu = new BBCpu(setup.seed);
     this.mySlot = mySlot;
     this.hooks = hooks;
-    // ---- 球場
+    // ---- 球場（空・街・芝・内野・フェンス・スタンドと観客・大型ビジョン・照明は stadium.ts）
     const s = this.scene;
-    s.background = new THREE.Color(0x7cc4ff);
-    s.fog = new THREE.Fog(0x9fd4ff, 120, 260);
+    s.background = new THREE.Color(0x9fd4ff);
+    s.fog = new THREE.Fog(0xcfe8ff, 200, 520);
     s.add(new THREE.HemisphereLight(0xffffff, 0x4a6040, 1.6));
     const sun = new THREE.DirectionalLight(0xffffff, 1.8);
     sun.position.set(-30, 60, -20);
     s.add(sun);
+    this.stadium = new Stadium(s, (deg) => this.game.fenceAt(deg), BB.foulDeg);
     const add = <T extends THREE.Object3D>(o: T): T => {
       s.add(o);
       if (o instanceof THREE.Mesh) this.disposables.push(o.geometry, o.material as THREE.Material);
       return o;
     };
-    // 芝生（扇形の外野まで）
-    const grass = add(new THREE.Mesh(new THREE.CircleGeometry(160, 64), flatMat(FIELD_GREEN)));
-    grass.rotation.x = -Math.PI / 2;
-    // 芝生のしま模様
-    for (let i = 0; i < 8; i++) {
-      const stripe = add(new THREE.Mesh(new THREE.PlaneGeometry(200, 6), flatMat(0x45a349)));
-      stripe.rotation.x = -Math.PI / 2;
-      stripe.position.set(0, 0.005, 14 + i * 12);
-    }
-    // 内野の土（ダイヤモンド）
-    const infield = add(new THREE.Mesh(new THREE.PlaneGeometry(30, 30), flatMat(DIRT)));
-    infield.rotation.x = -Math.PI / 2;
-    infield.rotation.z = Math.PI / 4;
-    infield.position.set(0, 0.01, 19);
-    const innerGrass = add(new THREE.Mesh(new THREE.PlaneGeometry(19, 19), flatMat(FIELD_GREEN)));
-    innerGrass.rotation.x = -Math.PI / 2;
-    innerGrass.rotation.z = Math.PI / 4;
-    innerGrass.position.set(0, 0.015, 19);
-    // マウンドとバッターボックスのまわりの土
-    const mound = add(new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.9, 0.25, 32), flatMat(DIRT)));
-    mound.position.set(0, 0.1, BB.releaseZ + 0.6);
-    const homeDirt = add(new THREE.Mesh(new THREE.CircleGeometry(4, 32), flatMat(DIRT)));
-    homeDirt.rotation.x = -Math.PI / 2;
-    homeDirt.position.set(0, 0.02, 0.2);
-    // ホームベース（五角形）とベース
-    const plateShape = new THREE.Shape();
-    plateShape.moveTo(-0.22, 0);
-    plateShape.lineTo(0.22, 0);
-    plateShape.lineTo(0.22, 0.22);
-    plateShape.lineTo(0, 0.43);
-    plateShape.lineTo(-0.22, 0.22);
-    plateShape.closePath();
-    const plate = add(new THREE.Mesh(new THREE.ShapeGeometry(plateShape), flatMat(0xffffff)));
-    plate.rotation.x = -Math.PI / 2;
-    plate.rotation.z = Math.PI;
-    plate.position.set(0, 0.03, 0.43);
-    for (const [x, z] of [[19.4, 19.4], [0, 38.8], [-19.4, 19.4]] as const) {
-      const bag = add(new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.12, 0.45), flatMat(0xffffff)));
-      bag.position.set(x * 0.73, 0.06, z * 0.73);
-      bag.rotation.y = Math.PI / 4;
-    }
-    // ファウルライン
-    for (const side of [-1, 1]) {
-      const line = add(new THREE.Mesh(new THREE.PlaneGeometry(0.12, 110), flatMat(0xffffff)));
-      line.rotation.x = -Math.PI / 2;
-      line.rotation.z = (side * Math.PI) / 4;
-      line.position.set(side * 38.9, 0.03, 38.9);
-    }
-    // バッターボックスの白線
-    for (const side of [-1, 1]) {
-      const g = new THREE.EdgesGeometry(new THREE.PlaneGeometry(0.9, 1.8));
-      const box = add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xffffff })));
-      this.disposables.push(g);
-      box.rotation.x = -Math.PI / 2;
-      box.position.set(side * 0.85, 0.04, 0.2);
-    }
-    // 外野のフェンス（打球の向きで距離が変わる）と、その上の観客席
-    const fenceMat = flatMat(0x1f5d3a);
-    const standMat = flatMat(0x5a6d96);
-    this.disposables.push(fenceMat, standMat);
-    for (let deg = -BB.foulDeg; deg < BB.foulDeg; deg += 3) {
-      const a0 = (deg * Math.PI) / 180;
-      const a1 = ((deg + 3) * Math.PI) / 180;
-      const r0 = this.game.fenceAt(deg);
-      const r1 = this.game.fenceAt(deg + 3);
-      const x0 = Math.sin(a0) * r0;
-      const z0 = Math.cos(a0) * r0;
-      const x1 = Math.sin(a1) * r1;
-      const z1 = Math.cos(a1) * r1;
-      const len = Math.hypot(x1 - x0, z1 - z0);
-      const geo = new THREE.BoxGeometry(len + 0.05, 3, 0.4);
-      this.disposables.push(geo);
-      const seg = new THREE.Mesh(geo, fenceMat);
-      seg.position.set((x0 + x1) / 2, 1.5, (z0 + z1) / 2);
-      seg.rotation.y = -Math.atan2(z1 - z0, x1 - x0);
-      s.add(seg);
-      const stand = new THREE.Mesh(new THREE.BoxGeometry(len + 0.05, 7, 8), standMat);
-      this.disposables.push(stand.geometry);
-      stand.position.set(((x0 + x1) / 2) * 1.08, 4.5, ((z0 + z1) / 2) * 1.08);
-      stand.rotation.y = seg.rotation.y;
-      s.add(stand);
-    }
-    // 観客（色の点）
-    const crowdGeo = new THREE.BoxGeometry(0.6, 0.6, 0.6);
-    this.disposables.push(crowdGeo);
-    const crowdCols = [0xff7eb6, 0xffd23f, 0x4f9dff, 0xffffff, 0x4fd18b, 0xff5a5a];
-    const crowdMats = crowdCols.map((c) => flatMat(c));
-    this.disposables.push(...crowdMats);
-    for (let i = 0; i < 220; i++) {
-      const deg = -BB.foulDeg + Math.random() * BB.foulDeg * 2;
-      const a = (deg * Math.PI) / 180;
-      const r = this.game.fenceAt(deg) * 1.08 + 3.5 + Math.random() * 3;
-      const m = new THREE.Mesh(crowdGeo, crowdMats[i % crowdMats.length]);
-      m.position.set(Math.sin(a) * r, 8.3 + Math.random() * 0.8, Math.cos(a) * r);
-      s.add(m);
-    }
     // ボール（赤い縫い目つき。回転が見えるように）と影
     const seam = document.createElement('canvas');
     seam.width = 256;
@@ -586,6 +490,9 @@ export class BaseballScreen {
     if (this.acc > 0.2) this.acc = 0;
     this.updateScene(dt);
     this.updateUi(false);
+    this.stadium.update(dt, this.time);
+    if (this.boardBigT > 0) this.boardBigT -= dt;
+    this.updateBoard();
     if (this.game.finished && !this.ended) {
       this.ended = true;
       window.setTimeout(() => this.hooks.onEnd(this.game, this.mySlot), 1400);
@@ -637,6 +544,12 @@ export class BaseballScreen {
         // ホームランは大きなファンファーレと花火、点が入ったら明るいファンファーレ
         this.hooks.sound(e.r === 'homer' ? 'homer' : e.runs > 0 ? 'score' : hit ? 'cheer' : 'out');
         if (e.r === 'homer') this.fireworks();
+        // 観客が立ち上がって跳ねる・大型ビジョンに大きく出す
+        if (e.r === 'homer' || e.runs > 0) {
+          this.stadium.cheer(e.r === 'homer' ? 1 : 0.7);
+          this.boardBig = e.r === 'homer' ? 'HOME RUN!!' : e.runs > 1 ? `${e.runs}点！` : 'SCORE!';
+          this.boardBigT = e.r === 'homer' ? 4 : 2.6;
+        } else if (hit) this.stadium.cheer(0.35);
         break;
       }
       case 'skill': {
@@ -1341,7 +1254,32 @@ export class BaseballScreen {
     this.hooks.setPad(role === 'pitch' && before ? (this.selecting ? 'select' : 'aim') : role === 'bat' ? 'bat' : 'wait');
   }
 
+  /** 大型ビジョン：スコア・イニング・打者・カウント（ホームラン・得点のときは大きな文字） */
+  private updateBoard(): void {
+    const g = this.game;
+    const col = (t: number) => '#' + TEAM_COLORS[this.teamColor(t)].toString(16).padStart(6, '0');
+    const name = (t: number) => {
+      const ps = g.teamPlayers(t);
+      return ps.length <= 1 ? (ps[0]?.name ?? (t === 0 ? '先攻' : '後攻')) : t === 0 ? '先攻' : '後攻';
+    };
+    this.stadium.setBoard({
+      inning: g.inning,
+      half: g.half,
+      teams: [name(0), name(1)],
+      score: [g.score[0], g.score[1]],
+      lines: [g.lines[0].slice(), g.lines[1].slice()],
+      innings: g.setup.innings,
+      batter: g.finished ? '' : `${g.batter.name}（${getCharacter(g.batter.charId).name}）`,
+      balls: g.balls,
+      strikes: g.strikes,
+      outs: g.outs,
+      big: this.boardBigT > 0 ? this.boardBig : g.finished ? 'GAME SET' : undefined,
+      colors: [col(0), col(1)],
+    });
+  }
+
   dispose(): void {
+    this.stadium.dispose();
     for (const m of this.models.values()) {
       this.scene.remove(m.model.root);
       m.model.dispose();
