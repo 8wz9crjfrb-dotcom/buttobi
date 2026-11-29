@@ -669,7 +669,9 @@ export class BaseballScreen {
       this.arrive.scale.setScalar(2.2 - 1.2 * t);
       (this.arrive.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.opacity = 0.55 + 0.4 * t;
     }
-    this.zoneFrame.visible = atBat || g.phase === 'call';
+    // 打つとき：黄色い丸が出る少し前から、ストライクゾーンの枠を消す（際どい球はストライクかボールか分かりにくく）。判定が出たらまた出す
+    const zoneOff = role === 'bat' && g.phase === 'pitch' && (showArrive || (g.windup <= 0 && g.pitchT >= showAt - BB.zoneHideLead));
+    this.zoneFrame.visible = (atBat || g.phase === 'call') && !zoneOff;
     // カメラ：打つときはバッターの後ろ、投げるときはピッチャーの後ろ、打球は追いかける
     const cp = new THREE.Vector3();
     const look = new THREE.Vector3();
