@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { CHARACTERS, getCharacter, TEAM_COLORS } from '../shared/characters';
-import { getCostume } from '../shared/costumes';
+import { defaultCostume, type Costume } from '../shared/costumes';
 import { Baseball, BASES, BAT_SKILLS, BB, FIELD_POS, bbHand, handText, skillBase, type BBPlay, BBCpu, BB_RESULT_NAMES, bbRep, bbStats, pitchKmh, pitchShift, PITCH_KINDS, PITCH_NAMES, PITCH_SKILLS, type BBPlayer, type BBSetup, type PitchKind } from '../shared/baseball';
 import { BTN_A, BTN_B } from '../shared/types';
 import type { InputState, ViewFighter } from '../shared/types';
@@ -30,6 +30,19 @@ export interface BBHooks {
 const FIELD_GREEN = 0x4caf50;
 /** 打つ側から見た球の、手元でゆっくりにする強さ（0 = 補正なし） */
 const BB_VIS_EASE = 0.35;
+/**
+ * 野球のユニフォーム：キャラの形（帽子・髪型など）はそのままで、服の色をチームの配色にそろえる。
+ * Aチーム（赤）＝白地に赤、Bチーム（青）＝グレー地に青。小物と光る演出は外す
+ */
+const UNIFORMS: { main: number; sub: number; accent: number; pants: number; shoes: number }[] = [
+  { main: 0xf2f2ee, sub: 0xd8342c, accent: 0xd8342c, pants: 0xf2f2ee, shoes: 0x1e1e24 },
+  { main: 0x9aa3b2, sub: 0x1f4fbf, accent: 0x1f4fbf, pants: 0x9aa3b2, shoes: 0x1e1e24 },
+];
+function uniform(charId: string, team: number): Costume {
+  const base = defaultCostume(charId);
+  return { ...base, id: `bb-uniform-${team}`, extras: undefined, extraColor: undefined, fx: undefined, colors: { ...base.colors, ...UNIFORMS[team % 2] } };
+}
+
 /** 確定演出を出すホームラン：フェンスの上をこの高さ（m）以上で越える当たり */
 const BIG_HOMER_H = 11;
 const DIRT = 0xc6925c;
@@ -315,7 +328,7 @@ export class BaseballScreen {
     // 選手
     for (const p of setup.players) {
       const def = getCharacter(p.charId);
-      const model = new FighterModel(def, getCostume(p.costume, p.charId), TEAM_COLORS[(p.color ?? p.team) % 2]);
+      const model = new FighterModel(def, uniform(p.charId, (p.color ?? p.team) % 2), TEAM_COLORS[(p.color ?? p.team) % 2]);
       model.showMarker = false;
       s.add(model.root);
       this.models.set(p.slot, { model, charId: p.charId });
@@ -759,7 +772,8 @@ export class BaseballScreen {
       this.scene.remove(cur.model.root);
       cur.model.dispose();
     }
-    const model = new FighterModel(getCharacter(charId), getCostume(costume, charId), TEAM_COLORS[this.teamColor(team)]);
+    void costume;
+    const model = new FighterModel(getCharacter(charId), uniform(charId, this.teamColor(team)), TEAM_COLORS[this.teamColor(team)]);
     model.showMarker = false;
     this.scene.add(model.root);
     this.extras.set(key, { model, charId, team });
