@@ -420,6 +420,16 @@ export class BaseballScreen {
     return best;
   }
 
+  /** 自分のチーム（試合に出ていない＝観戦なら -1） */
+  get myTeam(): number {
+    const me = this.game.setup.players.find((p) => p.slot === this.mySlot);
+    return me ? me.team % 2 : -1;
+  }
+  /** 打席もマウンドも自分ではないとき、打つ側から見るか（自分のチームが攻撃中・観戦） */
+  get watchBat(): boolean {
+    return this.role === 'none' && (this.myTeam < 0 || this.game.half === this.myTeam);
+  }
+
   /** 1コマ進めて描く準備をする。my = 自分の操作 */
   frame(dt: number, my: InputState): void {
     this.time += dt;
@@ -681,7 +691,7 @@ export class BaseballScreen {
       cp.set(b.x * 0.4, 7 + b.y * 0.3, -9 + b.z * 0.35);
       look.set(b.x, Math.max(1, b.y * 0.8), b.z);
       fov = 50;
-    } else if (role === 'pitch' || (role === 'none' && g.half === 1)) {
+    } else if (role === 'pitch' || (role === 'none' && !this.watchBat)) {
       // ピッチャーの右肩の後ろ・少し上から、ホームベースを大きく見る
       cp.set(0.75, 2.35, BB.releaseZ + 2.6);
       look.set(0, 0.85, 0);
@@ -708,7 +718,7 @@ export class BaseballScreen {
     this.camera.lookAt(this.camLook);
     // ピッチャーの頭の上：持ち球と曲がる量（打つときだけ）
     const rep = this.ui.querySelector<HTMLElement>('.bb-rep')!;
-    const showRep = role === 'bat' && (g.phase === 'ready' || g.phase === 'aim' || (g.phase === 'pitch' && g.windup > 0));
+    const showRep = (role === 'bat' || this.watchBat) && (g.phase === 'ready' || g.phase === 'aim' || (g.phase === 'pitch' && g.windup > 0));
     rep.classList.toggle('show', showRep);
     // 頭の上の表と重なるので、そのあいだ上の対戦表示は隠す（固有の残りは表とボタンで見える）
     this.ui.querySelector<HTMLElement>('.bb-matchup')!.style.visibility = showRep ? 'hidden' : '';
@@ -786,7 +796,12 @@ export class BaseballScreen {
     const key = [g.inning, g.half, g.pa, g.balls, g.strikes, g.outs, g.bases.join(), g.score.join(), role, g.phase, g.finished, picking, g.choice, g.choiceSkill, g.batSkill, g.setup.players.map((p) => g.skillsLeft(p.slot)).join()].join('|');
     if (key === this.lastKey && !force) return;
     this.lastKey = key;
-    const names = [0, 1].map((t) => g.teamPlayers(t)[0]?.name ?? (t === 0 ? '先攻' : '後攻'));
+    // チームが2人以上なら「あなたのチーム」「相手チーム」（観戦なら先攻・後攻）
+    const names = [0, 1].map((t) => {
+      const ps = g.teamPlayers(t);
+      if (ps.length <= 1) return ps[0]?.name ?? (t === 0 ? '先攻' : '後攻');
+      return this.myTeam < 0 ? (t === 0 ? '先攻' : '後攻') : t === this.myTeam ? 'あなたのチーム' : '相手チーム';
+    });
     const inn = this.ui.querySelector<HTMLElement>('.bb-inn')!;
     inn.textContent = `${g.inning}回${g.half === 0 ? '表' : '裏'}`;
     const col = (t: number) => '#' + TEAM_COLORS[t].toString(16).padStart(6, '0');
@@ -814,7 +829,11 @@ export class BaseballScreen {
           ? this.selecting
             ? '<b>球種</b>をタップ、またはスティックを倒して選ぶ（曲がる向きに並んでいます）'
             : 'スティックで<b>狙い</b>（投げ出す向き）を決めて <b>A</b> で投げる。点線の先に曲がって来る（<b>B</b> で球種を選び直す）'
-          : '';
+          : this.myTeam < 0 || g.finished
+            ? ''
+            : this.watchBat
+              ? `味方の<b>${esc(g.batter.name)}</b>が打っています（あなたの打席を待っています）`
+              : `味方の<b>${esc(g.pitcher.name)}</b>が投げています（ピッチャーはイニングごとに交代）`;
     const pick = this.ui.querySelector<HTMLElement>('.bb-pick')!;
     pick.classList.toggle('show', picking);
     // 持ち球だけ出す。得意球には★

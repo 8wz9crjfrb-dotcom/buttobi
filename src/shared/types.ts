@@ -153,6 +153,8 @@ export interface MatchRules {
   vaultGoal?: number;
   /** 野球：イニング数 */
   innings?: number;
+  /** 野球（CPU戦）：1チームの人数（1〜3） */
+  bbSize?: number;
 }
 
 /** 体力制のHP（未指定のとき） */

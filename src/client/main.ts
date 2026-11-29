@@ -401,7 +401,7 @@ function startSession(s: Session): void {
 // ---------------------------------------------------------------------------
 // 野球（CPUと1対1）
 let bbScreen: BaseballScreen | null = null;
-let bbLast: { me: MatchSetup['players'][number]; cpu: MatchSetup['players'][number]; innings: number } | null = null;
+let bbLast: { me: MatchSetup['players'][number]; cpus: MatchSetup['players'][number][]; innings: number } | null = null;
 const bbUiRoot = document.getElementById('app')!;
 
 /**
@@ -425,8 +425,13 @@ function resetPadAfterBaseball(): void {
   setPadMode(false);
 }
 
-function startBaseball(me: MatchSetup['players'][number], cpu: MatchSetup['players'][number], innings: number): void {
-  bbLast = { me, cpu, innings };
+/**
+ * CPU戦の野球。cpus の前から (人数-1) 人が味方、残りが相手（1チームの人数 = (cpus.length + 1) / 2）。
+ * 打順はチームの中で順番に回り、ピッチャーはイニングごとに交代する
+ */
+function startBaseball(me: MatchSetup['players'][number], cpus: MatchSetup['players'][number][], innings: number): void {
+  bbLast = { me, cpus, innings };
+  const size = Math.max(1, Math.ceil((cpus.length + 1) / 2));
   stopBaseball();
   clearScreen();
   hud.show(false);
@@ -441,7 +446,7 @@ function startBaseball(me: MatchSetup['players'][number], cpu: MatchSetup['playe
     {
       players: [
         { slot: 0, name: me.name, charId: me.charId, costume: me.costume, cpu: false, level: 5, team: meFirst ? 0 : 1 },
-        { slot: 1, name: cpu.name, charId: cpu.charId, costume: cpu.costume, cpu: true, level: cpu.cpuLevel || 5, team: meFirst ? 1 : 0 },
+        ...cpus.map((c, i) => ({ slot: i + 1, name: c.name, charId: c.charId, costume: c.costume, cpu: true, level: c.cpuLevel || 5, team: (i < size - 1) === meFirst ? 0 : 1 })),
       ],
       innings,
       seed,
@@ -572,7 +577,12 @@ function showBaseballResult(g: Baseball, mySlot: number): void {
   const hits = mine.filter((r) => r === 'single' || r === 'double' || r === 'triple' || r === 'homer').length;
   const hr = mine.filter((r) => r === 'homer').length;
   const ab = mine.filter((r) => r !== 'walk' && r !== 'hbp').length;
-  const names = [0, 1].map((t) => g.teamPlayers(t)[0]?.name ?? '');
+  // チームの名前：1人ならその人の名前、2人以上なら「あなたのチーム」「相手チーム」
+  const names = [0, 1].map((t) => {
+    const ps = g.teamPlayers(t);
+    if (ps.length <= 1) return ps[0]?.name ?? '';
+    return t === myTeam ? 'あなたのチーム' : '相手チーム';
+  });
   const innings = g.lines[0].length;
   const head = Array.from({ length: innings }, (_, i) => `<th>${i + 1}</th>`).join('');
   const row = (t: number) => `<tr><td class="nm">${esc(names[t])}</td>${Array.from({ length: innings }, (_, i) => `<td>${g.lines[t][i] ?? 'x'}</td>`).join('')}<td class="tot">${g.score[t]}</td></tr>`;
@@ -595,7 +605,7 @@ function showBaseballResult(g: Baseball, mySlot: number): void {
   });
   el.querySelector('[data-again]')!.addEventListener('click', () => {
     el.remove();
-    if (bbLast) startBaseball(bbLast.me, bbLast.cpu, bbLast.innings);
+    if (bbLast) startBaseball(bbLast.me, bbLast.cpus, bbLast.innings);
   });
 }
 
@@ -1954,6 +1964,7 @@ function ruleControls(rules: MatchRules, online = false): string {
   return `
     <div class="opt opt-wide">モード ${seg('mode', modes, rules.mode)}</div>
     <div class="opt" data-show="baseball">イニング ${seg('innings', [[1, '1回'], [2, '2回'], [3, '3回'], [5, '5回']], rules.innings ?? 2)}</div>
+    ${online ? '' : `<div class="opt" data-show="baseball">1チームの人数 ${seg('bbsize', [[1, '1人'], [2, '2人'], [3, '3人']], rules.bbSize ?? 1)}</div>`}
     <div class="opt opt-wide mode-info" data-mode-info>${modeInfoHtml(rules.mode)}</div>
     <div class="opt" data-show="crown">勝ちになる時間 ${seg('cgoal', [[20, '20秒'], [30, '30秒'], [45, '45秒']], rules.crownGoal ?? 30)}</div>
     <div class="opt" data-show="crown">時間 ${seg('ctime', [[120, '2分'], [180, '3分']], rules.timeLimit)}</div>
@@ -2012,6 +2023,10 @@ function bindRules(root: HTMLElement, rules: MatchRules, onChange: () => void): 
   });
   bindSeg(root, 'innings', (v) => {
     rules.innings = Number(v);
+    onChange();
+  });
+  bindSeg(root, 'bbsize', (v) => {
+    rules.bbSize = Number(v);
     onChange();
   });
   bindSeg(root, 'hp', (v) => {
@@ -2451,7 +2466,7 @@ function bindTabs(root: HTMLElement, onPick: (k: string) => void): void {
 function ruleSummary(rules: MatchRules, stageId: string, cpu: number | null, cpuLevel: number): string {
   const st = stageId === RANDOM_STAGE ? 'ステージおまかせ' : getStage(stageId).name;
   // 野球：ステージ・アイテムは使わない。CPUは1人（強さだけ）
-  if (rules.mode === 'baseball') return [(STADIUMS.find((x) => x.id === settings.stadiumId) ?? STADIUMS[0]).name, ruleText(rules), `CPUの強さ${cpuLevel}`].join('・');
+  if (rules.mode === 'baseball') return [(STADIUMS.find((x) => x.id === settings.stadiumId) ?? STADIUMS[0]).name, ruleText(rules), (rules.bbSize ?? 1) > 1 ? `${rules.bbSize}対${rules.bbSize}（味方もCPU）` : '1対1', `CPUの強さ${cpuLevel}`].join('・');
   return [st, ruleText(rules), cpu === null ? '' : `CPU${cpu}人（強さ${cpuLevel}）`, rules.mode === 'ball' ? '' : `アイテム${rules.items ? 'あり' : 'なし'}`].filter(Boolean).join('・');
 }
 let localRulesTab = 'stage';
@@ -2506,12 +2521,16 @@ function showLocalRules(): void {
       // CPUの相手のキャラ（タップでえらぶ。ランダムは毎試合えらび直す）
       const cpuBox = root.querySelector<HTMLElement>('[data-cpupick]')!;
       const drawCpus = () => {
+        const bb = rules.mode === 'baseball';
+        const size = Math.max(1, Math.min(3, rules.bbSize ?? 1));
         cpuBox.innerHTML =
-          `<div class="opt-label">相手のキャラ（タップで変える）</div>` +
-          Array.from({ length: settings.cpuCount }, (_, i) => {
+          `<div class="opt-label">${bb ? 'CPUのキャラ（タップで変える）' : '相手のキャラ（タップで変える）'}</div>` +
+          Array.from({ length: bb ? size * 2 - 1 : settings.cpuCount }, (_, i) => {
             const id = settings.cpuChars[i] ?? 'random';
             const name = id === 'random' ? `${diceMark()}ランダム` : esc(getCharacter(id).name);
-            return `<button type="button" class="cpu-chip ${id === 'random' ? 'rnd' : ''}" data-cpu="${i}"><small>CPU${i + 1}</small>${name}</button>`;
+            // 野球：前から相手の人数分が相手、残りが味方
+            const label = bb ? (i < size ? `相手${size > 1 ? i + 1 : ''}` : `味方${size > 2 ? i - size + 1 : ''}`) : `CPU${i + 1}`;
+            return `<button type="button" class="cpu-chip ${id === 'random' ? 'rnd' : ''}" data-cpu="${i}"><small>${label}</small>${name}</button>`;
           }).join('');
       };
       drawCpus();
@@ -2540,7 +2559,10 @@ function showLocalRules(): void {
         drawCpus();
       });
       bindSeg(root, 'lv', (v) => (settings.cpuLevel = Number(v)));
-      bindRules(root, rules, () => (settings.rules = { ...rules }));
+      bindRules(root, rules, () => {
+        settings.rules = { ...rules };
+        drawCpus();
+      });
       root.querySelector('#back')!.addEventListener('click', () => {
         settings.rules = { ...rules };
         saveSettings(settings);
@@ -2564,11 +2586,20 @@ function showLocalRules(): void {
         }
         cpuSpec = players.map((p) => p.charId);
         rollCpuChars(players);
-        // 野球：CPUと1対1（CPUは1人目を使う。いなければおまかせのキャラ）
+        // 野球：1チームの人数（1〜3人）。味方と相手はCPU（相手のキャラは「相手のキャラ」の1人目から順に使う）
         if (rules.mode === 'baseball') {
-          const cpu = players[1] ?? { slot: 1, name: `CPU ${settings.cpuLevel}`, charId: CHARACTERS[(Math.random() * CHARACTERS.length) | 0].id, cpu: true, cpuLevel: settings.cpuLevel || 5 };
-          if (cpu.charId === 'random') cpu.charId = CHARACTERS[(Math.random() * CHARACTERS.length) | 0].id;
-          startBaseball(players[0], cpu, rules.innings ?? 2);
+          const size = Math.max(1, Math.min(3, rules.bbSize ?? 1));
+          const rnd = () => CHARACTERS[(Math.random() * CHARACTERS.length) | 0].id;
+          const pick = (i: number) => {
+            const c = settings.cpuChars[i] ?? 'random';
+            return c === 'random' ? rnd() : c;
+          };
+          // 相手（size 人）は「相手のキャラ」の1人目から、味方（size-1 人）はその続きから
+          const foes = Array.from({ length: size }, (_, i) => pick(i));
+          const mates = Array.from({ length: size - 1 }, (_, i) => pick(size + i));
+          const cpus = [...mates, ...foes].map((charId, i) => ({ slot: i + 1, name: '', charId, cpu: true, cpuLevel: settings.cpuLevel || 5, team: 0 }));
+          nameCpus(cpus);
+          startBaseball(players[0], cpus, rules.innings ?? 2);
           return;
         }
         const seed = (Math.random() * 1e9) | 0;
@@ -5371,8 +5402,8 @@ requestAnimationFrame(loop);
     return net;
   },
   /** 確認用：野球（CPUと1対1）を始める */
-  startBaseball(me: MatchSetup['players'][number], cpu: MatchSetup['players'][number], innings: number) {
-    startBaseball(me, cpu, innings);
+  startBaseball(me: MatchSetup['players'][number], cpu: MatchSetup['players'][number] | MatchSetup['players'][number][], innings: number) {
+    startBaseball(me, Array.isArray(cpu) ? cpu : [cpu], innings);
   },
   get baseball() {
     return bbScreen;

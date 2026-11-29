@@ -390,6 +390,34 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8) => {
   check('CPU：固有技を使う（2回まで）', used > 5, `10試合で ${used} 回`);
 }
 
+// ---- チーム戦（2対2）：打順はチームの中で回り、ピッチャーはイニングごとに交代
+{
+  const su: BBSetup = {
+    players: [
+      { slot: 0, name: 'a', charId: 'guard', cpu: true, level: 5, team: 0 },
+      { slot: 1, name: 'b', charId: 'hacker', cpu: true, level: 5, team: 1 },
+      { slot: 2, name: 'c', charId: 'thief', cpu: true, level: 5, team: 0 },
+      { slot: 3, name: 'd', charId: 'ai', cpu: true, level: 5, team: 1 },
+    ],
+    innings: 2,
+    seed: 7,
+  };
+  const g = new Baseball(su);
+  const cpu = new BBCpu(7);
+  const batters: number[] = [];
+  const pitchers = new Map<string, number>();
+  until(g, () => g.finished, (gg) => {
+    const m = new Map<number, InputState>();
+    for (const p of su.players) m.set(p.slot, cpu.think(gg, p.slot));
+    if (gg.phase === 'pitch' && gg.half === 0 && (batters.length === 0 || batters[batters.length - 1] !== gg.batter.slot)) batters.push(gg.batter.slot);
+    pitchers.set(`${gg.inning}-${gg.half}`, gg.pitcher.slot);
+    return m;
+  }, 60 * 60 * 40);
+  const alternates = batters.every((b, i) => i === 0 || b !== batters[i - 1]) && batters.every((b) => b === 0 || b === 2);
+  check('チーム戦：表の打者はチーム0の2人が交互に打つ', g.finished && batters.length >= 3 && alternates, batters.join(','));
+  check('チーム戦：ピッチャーはイニングごとに交代', pitchers.get('1-0') !== pitchers.get('2-0') && pitchers.get('1-1') !== pitchers.get('2-1'), [...pitchers].map(([k, v]) => `${k}:${v}`).join(' '));
+}
+
 void N;
 
 process.exit(fail ? 1 : 0);
