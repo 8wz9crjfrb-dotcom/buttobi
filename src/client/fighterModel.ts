@@ -549,9 +549,11 @@ export class FighterModel {
     private def: CharacterDef,
     private costume: Costume,
     slotColor: number,
+    /** 野球のユニフォーム：体の服（胴・袖・袖口・ズボン・靴）だけこの色にする。帽子・眼鏡などキャラの小物はそのまま */
+    uniform?: Partial<Costume['colors']>,
   ) {
     const s = def.scale;
-    this.c = costume.colors;
+    this.c = uniform ? { ...costume.colors, ...uniform } : costume.colors;
     this.blinkSeed = Math.random() * 10;
     this.outlineMat = makeOutlineMaterial(0.012);
 
@@ -563,6 +565,8 @@ export class FighterModel {
     this.body.scale.setScalar(s);
 
     this.buildBase();
+    // キャラごとの部分（帽子・髪・眼鏡・小物など）は、もとの衣装の色で作る
+    this.c = costume.colors;
     this.buildCharacter(def.id);
     this.buildCharacter2(def.id);
     this.buildAttackProps(def.id);

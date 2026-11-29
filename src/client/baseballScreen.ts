@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { CHARACTERS, getCharacter, TEAM_COLORS } from '../shared/characters';
-import { defaultCostume, type Costume } from '../shared/costumes';
+import { defaultCostume } from '../shared/costumes';
 import { Baseball, BASES, BAT_SKILLS, BB, FIELD_POS, bbHand, handText, skillBase, type BBPlay, BBCpu, BB_RESULT_NAMES, bbRep, bbStats, pitchKmh, pitchShift, PITCH_KINDS, PITCH_NAMES, PITCH_SKILLS, type BBPlayer, type BBSetup, type PitchKind } from '../shared/baseball';
 import { BTN_A, BTN_B } from '../shared/types';
 import type { InputState, ViewFighter } from '../shared/types';
@@ -35,12 +35,12 @@ const BB_VIS_EASE = 0.35;
  * Aチーム（赤）＝白地に赤、Bチーム（青）＝グレー地に青。小物と光る演出は外す
  */
 const UNIFORMS: { main: number; sub: number; accent: number; pants: number; shoes: number }[] = [
-  { main: 0xf2f2ee, sub: 0xd8342c, accent: 0xd8342c, pants: 0xf2f2ee, shoes: 0x1e1e24 },
-  { main: 0x9aa3b2, sub: 0x1f4fbf, accent: 0x1f4fbf, pants: 0x9aa3b2, shoes: 0x1e1e24 },
+  { main: 0xc8302b, sub: 0xffffff, accent: 0xffffff, pants: 0xf2f2ee, shoes: 0x1e1e24 },
+  { main: 0x22418f, sub: 0xffffff, accent: 0xffffff, pants: 0xc9ced8, shoes: 0x1e1e24 },
 ];
-function uniform(charId: string, team: number): Costume {
-  const base = defaultCostume(charId);
-  return { ...base, id: `bb-uniform-${team}`, extras: undefined, extraColor: undefined, fx: undefined, colors: { ...base.colors, ...UNIFORMS[team % 2] } };
+/** 体の服だけユニフォームの色にして作る（帽子・眼鏡など、キャラの小物はいつもの服の色のまま） */
+function uniformModel(charId: string, team: number): FighterModel {
+  return new FighterModel(getCharacter(charId), defaultCostume(charId), TEAM_COLORS[team % 2], UNIFORMS[team % 2]);
 }
 
 /** 確定演出を出すホームラン：フェンスの上をこの高さ（m）以上で越える当たり */
@@ -328,7 +328,8 @@ export class BaseballScreen {
     // 選手
     for (const p of setup.players) {
       const def = getCharacter(p.charId);
-      const model = new FighterModel(def, uniform(p.charId, (p.color ?? p.team) % 2), TEAM_COLORS[(p.color ?? p.team) % 2]);
+      void def;
+      const model = uniformModel(p.charId, (p.color ?? p.team) % 2);
       model.showMarker = false;
       s.add(model.root);
       this.models.set(p.slot, { model, charId: p.charId });
@@ -773,7 +774,7 @@ export class BaseballScreen {
       cur.model.dispose();
     }
     void costume;
-    const model = new FighterModel(getCharacter(charId), uniform(charId, this.teamColor(team)), TEAM_COLORS[this.teamColor(team)]);
+    const model = uniformModel(charId, this.teamColor(team));
     model.showMarker = false;
     this.scene.add(model.root);
     this.extras.set(key, { model, charId, team });
