@@ -12,6 +12,8 @@ import { SIZE_REQ } from '../shared/sim';
 import { heartGeometry } from './heartShape';
 
 const FWD = -Math.PI / 2; // 腕・脚を前に向ける回転（x軸まわり）
+/** 野球のユニフォームのチームの色（0 = 赤、1 = 紺） */
+export const UNIFORM_MAIN = [0xc8302b, 0x22418f];
 const UP = -Math.PI;
 /** スマホを持つ角度（胸の前で持ったとき、画面が顔を向く） */
 const PHONE_TILT = -0.35;
@@ -519,8 +521,17 @@ export class FighterModel {
    * set = セットポジション、windup = 足を上げて振りかぶる（t = 0〜1）、throw = 腕を振って投げたあと（t = 投げてからのフレーム）。
    * lefty = 左打ち・左投げ（左右を逆にする）
    */
-  bb: { kind: 'stance' | 'swing' | 'set' | 'windup' | 'throw'; t: number; lefty: boolean } | null = null;
+  bb: BBAnim | null = null;
   private batGroup: THREE.Group | null = null;
+  private batMats: THREE.MeshToonMaterial[] = [];
+  /** 野球：当たった瞬間のバット（芯 = 光る、芯を外した = 震える）。0〜1 で、だんだん消える */
+  batFlash = 0;
+  batShake = 0;
+  /** 野球の道具（ユニフォームのときだけ）：打つ・走る間のヘルメット、守る間のグラブ。ヘルメットの間はキャラの帽子を隠す */
+  private gearOpt: { num: number; team: number; thr: 'L' | 'R' } | null = null;
+  private hatGroup: THREE.Group | null = null;
+  private helmet: THREE.Group | null = null;
+  private glove: THREE.Group | null = null;
   /** 登場演出の大きさ（0 で見えない、1 でふつう。UR の登場で 0 からはずんで出てくる） */
   appear = 1;
   /** 分身として半透明で表示するとき（0 = 通常） */
@@ -551,8 +562,11 @@ export class FighterModel {
     slotColor: number,
     /** 野球のユニフォーム：体の服（胴・袖・袖口・ズボン・靴）だけこの色にする。帽子・眼鏡などキャラの小物はそのまま */
     uniform?: Partial<Costume['colors']>,
+    /** 野球の道具：背番号・チーム（0 = 赤・1 = 紺）・投げる手（グラブは反対の手） */
+    gear?: { num: number; team: number; thr: 'L' | 'R' },
   ) {
     const s = def.scale;
+    this.gearOpt = gear ?? null;
     this.c = uniform ? { ...costume.colors, ...uniform } : costume.colors;
     this.blinkSeed = Math.random() * 10;
     this.outlineMat = makeOutlineMaterial(0.012);
@@ -572,6 +586,7 @@ export class FighterModel {
     this.buildAttackProps(def.id);
     this.buildExtras(costume);
     if (costume.fx) this.buildFx(costume.fx, costume.rarity >= 6);
+    if (gear) this.buildGear(gear, uniform ?? {});
 
     // ガード（シールド）
     this.shieldMesh = new THREE.Mesh(
@@ -753,7 +768,13 @@ export class FighterModel {
       this.part(g, new THREE.CapsuleGeometry(0.085, 0.3, 4, 10), this.toon(c.pants), [0, -0.25, 0]);
       this.part(g, new THREE.SphereGeometry(0.1, 14, 10), this.toon(c.shoes), [0, -0.55, 0.04], { scale: [1, 0.68, 1.45] });
       // 靴底
-      this.part(g, new THREE.BoxGeometry(0.17, 0.035, 0.27), this.toon(0xf2f2f5), [0, -0.6, 0.04], { outline: false });
+      this.part(g, new THREE.BoxGeometry(0.17, 0.035, 0.27), this.toon(this.gearOpt ? 0x2a2a2e : 0xf2f2f5), [0, -0.6, 0.04], { outline: false });
+      if (this.gearOpt) {
+        // ユニフォーム：ズボンの横の白い線と、ひざ下のストッキング（チームの色）
+        const out = x > 0 ? 1 : -1;
+        this.part(g, new THREE.BoxGeometry(0.018, 0.3, 0.045), this.toon(0xffffff), [out * 0.083, -0.2, 0], { outline: false });
+        this.part(g, new THREE.CapsuleGeometry(0.089, 0.1, 4, 10), this.toon(UNIFORM_MAIN[this.gearOpt.team % 2]), [0, -0.43, 0]);
+      }
       this.hips.add(g);
     }
     // 胴体
@@ -811,6 +832,92 @@ export class FighterModel {
     sweat.visible = false;
     this.head.add(sweat);
     this.sweat = sweat;
+  }
+
+  /** 野球の道具：胸のロゴ・背番号・首の白線・ヘルメット（帽子と入れかえ）・グラブ */
+  private gearTex: THREE.Texture[] = [];
+  private buildGear(gear: { num: number; team: number; thr: 'L' | 'R' }, uniform: Partial<Costume['colors']>): void {
+    void uniform;
+    const team = gear.team % 2;
+    const main = UNIFORM_MAIN[team];
+    const wide = bodyWidth(this.def.id);
+    // 首まわりの白い線
+    this.part(this.body, new THREE.TorusGeometry(0.13, 0.017, 6, 22), this.toon(0xffffff), [0, 1.17, 0], { rot: [Math.PI / 2, 0, 0], scale: [1.12 * wide, 0.82, 1], outline: false });
+    // 胸のロゴ・背中の番号（胴の丸みに沿って貼る）
+    const decal = (w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, start: number, len: number) => {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const g = c.getContext('2d')!;
+      draw(g);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      this.gearTex.push(t);
+      const m = this.toon(0xffffff);
+      m.map = t;
+      m.transparent = true;
+      m.depthWrite = false;
+      this.part(this.body, new THREE.CylinderGeometry(0.2, 0.2, 0.22, 14, 1, true, start, len), m, [0, 0.93, 0], { scale: [1.12 * wide * 1.03, 1, 0.82 * 1.06], outline: false }).renderOrder = 1;
+    };
+    const edge = team === 0 ? '#7a1512' : '#0f1f4a';
+    decal(256, 150, (g) => {
+      g.font = 'italic 900 70px sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.lineWidth = 10;
+      g.strokeStyle = edge;
+      g.strokeText('TOBASE', 128, 78, 240);
+      g.fillStyle = '#ffffff';
+      g.fillText('TOBASE', 128, 78, 240);
+    }, -0.8, 1.6);
+    decal(256, 180, (g) => {
+      g.font = '900 150px sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.lineWidth = 14;
+      g.strokeStyle = edge;
+      g.strokeText(String(gear.num), 128, 96, 220);
+      g.fillStyle = '#ffffff';
+      g.fillText(String(gear.num), 128, 96, 220);
+    }, Math.PI - 0.75, 1.5);
+    // 頭より上にある物（帽子・頭の上の飾り）は、ヘルメットをかぶる間だけ隠す
+    this.root.updateMatrixWorld(true);
+    const inv = this.head.matrixWorld.clone().invert();
+    const hat = new THREE.Group();
+    // 部品1つずつ見て、全体が眉より上にある物（帽子・つば・頭の上の飾り）を集める
+    const top: THREE.Mesh[] = [];
+    const box = new THREE.Box3();
+    this.head.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || m.material === this.outlineMat || !m.geometry) return;
+      m.geometry.computeBoundingBox();
+      box.copy(m.geometry.boundingBox!).applyMatrix4(m.matrixWorld).applyMatrix4(inv);
+      if (box.min.y > 0.35 && !this.browMeshes.some((b) => b.mesh === m) && !(this.sweat && isAncestor(this.sweat, m))) top.push(m);
+    });
+    this.head.add(hat);
+    // 親がすでに移す物に入っているときは、親ごと移る
+    for (const m of top) if (!top.some((q) => q !== m && isAncestor(q, m))) hat.attach(m);
+    this.hatGroup = hat;
+    // ヘルメット（チームの色。顔の前はあけて、耳と後ろを覆う）
+    const hm = new THREE.Group();
+    hm.position.set(0, 0.3, 0);
+    this.head.add(hm);
+    const shell = this.toon(main);
+    this.part(hm, new THREE.SphereGeometry(0.345, 22, 10, 0, Math.PI * 2, 0, 1.2), shell, [0, 0, -0.01], { scale: [1.03, 0.98, 1.04] });
+    this.part(hm, new THREE.SphereGeometry(0.345, 22, 6, Math.PI / 2 + 1.05, Math.PI * 2 - 2.1, 1.19, 0.72), shell, [0, 0, -0.01], { scale: [1.03, 0.98, 1.04] });
+    this.part(hm, new THREE.CylinderGeometry(0.17, 0.17, 0.022, 18, 1, false, -Math.PI / 2, Math.PI), shell, [0, 0.11, 0.2], { rot: [0.18, 0, 0] });
+    hm.visible = false;
+    this.helmet = hm;
+    // グラブ（投げる手と反対の手）
+    const arm = gear.thr === 'L' ? this.armR : this.armL;
+    const side = arm === this.armL ? -1 : 1;
+    const gl = this.hand(arm);
+    const leather = this.toon(0x8a5a2a);
+    this.part(gl, new THREE.SphereGeometry(0.105, 14, 10), leather, [0, -0.06, 0.02], { scale: [1.08, 1.3, 0.62] });
+    this.part(gl, new THREE.CapsuleGeometry(0.03, 0.08, 3, 8), leather, [side * 0.09, -0.02, 0.04], { rot: [0, 0, side * 0.5] });
+    this.part(gl, new THREE.TorusGeometry(0.06, 0.012, 5, 12), this.toon(0x5a3518), [0, -0.06, 0.085], { outline: false });
+    gl.visible = false;
+    this.glove = gl;
   }
 
   private hairToon(color: number): THREE.MeshToonMaterial {
@@ -2511,10 +2618,20 @@ export class FighterModel {
       this.buddy.rotation.y = Math.sin(time * 1.5) * 0.4;
     }
     // 野球の動き
-    const bbk = this.bb ? bbKeys(this.bb.kind, this.bb.t, this.bb.lefty) : null;
+    const bbk = this.bb ? bbKeys(this.bb.kind, this.bb.t, this.bb.lefty, this.bb.v ?? 0) : null;
     if (bbk) Object.assign(target0, bbk.pose);
+    // 野球の道具：打つ・走る間はヘルメット（帽子は隠す）、守る間はグラブ
+    if (this.gearOpt) {
+      const k = this.bb?.kind;
+      const gear = this.bb ? (this.bb.gear ?? (k === 'run' || k === 'trot' || k === 'slide' ? 'run' : k === 'stance' || k === 'load' || k === 'swing' || k === 'whiff' || k === 'take' || k === 'sad' ? 'bat' : 'field')) : null;
+      const helmetOn = gear === 'bat' || gear === 'run';
+      if (this.helmet) this.helmet.visible = helmetOn;
+      if (this.hatGroup) this.hatGroup.visible = !helmetOn;
+      if (this.glove) this.glove.visible = gear === 'field';
+    }
     // ポーズをいきなり切り替えず、ばねのように追いかけてなめらかにする（攻撃中は速く追いかける）
-    const p = this.smooth(target0, dt, v.state === 'attack' || (!!this.bb && this.bb.kind !== 'stance' && this.bb.kind !== 'set'));
+    const calm = this.bb && (this.bb.kind === 'stance' || this.bb.kind === 'set' || this.bb.kind === 'ready' || this.bb.kind === 'stand' || this.bb.kind === 'catcher');
+    const p = this.smooth(target0, dt, v.state === 'attack' || (!!this.bb && !calm));
     this.updateSwings(v, p, time, dt);
     this.turnGroup.rotation.y = this.turn + p.spinY;
     this.spin.rotation.z = p.spinZ;
@@ -2535,6 +2652,14 @@ export class FighterModel {
       const hand = new THREE.Vector3(0, -0.42, 0).applyEuler(arm.rotation).add(arm.position);
       this.batGroup.position.copy(hand);
       this.batGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), bbk.bat);
+      // 芯を外した：ぶるぶる震える。芯で打った：一瞬光る
+      if (this.batShake > 0) {
+        this.batGroup.rotateX(Math.sin(time * 90) * 0.09 * this.batShake);
+        this.batShake = Math.max(0, this.batShake - dt * 2.2);
+      }
+      const f = this.batFlash;
+      for (const m of this.batMats) m.emissive.setRGB(f, f * 0.95, f * 0.7);
+      if (f > 0) this.batFlash = Math.max(0, f - dt * 2.4);
       this.batGroup.visible = true;
     } else if (this.batGroup) this.batGroup.visible = false;
 
@@ -2603,9 +2728,14 @@ export class FighterModel {
   /** ばねのように目標のポーズを追いかける（少し行き過ぎて戻るので、動きに余韻が出る） */
   /** 野球のバット（持つ所を原点に、+y の向きへ伸びる） */
   private buildBat(): THREE.Group {
+    // キャラごとの色。握り（テープ）・細い所・太くなる所・芯・マーク
+    const st = batStyle(this.def.id);
     const g = new THREE.Group();
-    this.part(g, new THREE.CylinderGeometry(0.05, 0.026, 0.82, 10), this.toon(0xc89a5b), [0, 0.36, 0]);
-    this.part(g, new THREE.CylinderGeometry(0.034, 0.034, 0.03, 10), this.toon(0x3a2a1a), [0, -0.06, 0], { outline: false });
+    const wood = this.toon(st.wood);
+    this.batMats = [wood];
+    this.part(g, batGeometry(), wood, [0, 0, 0]);
+    this.part(g, new THREE.CylinderGeometry(0.0222, 0.0222, 0.19, 10, 1, true), this.toon(st.tape), [0, 0.05, 0], { outline: false });
+    this.part(g, new THREE.CylinderGeometry(0.0462, 0.0478, 0.045, 14, 1, true), this.toon(st.mark), [0, 0.62, 0], { outline: false });
     this.body.add(g);
     return g;
   }
@@ -3747,6 +3877,7 @@ export class FighterModel {
     });
     for (const m of this.mats) m.dispose();
     for (const m of this.glowMats) m.dispose();
+    for (const t of this.gearTex) t.dispose();
     if (this.fxState) {
       (this.fxState.pts.material as THREE.Material).dispose();
       (this.fxState.aura.material as THREE.Material).dispose();
@@ -3756,6 +3887,26 @@ export class FighterModel {
   }
 }
 
+
+function isAncestor(a: THREE.Object3D, b: THREE.Object3D): boolean {
+  for (let p = b.parent; p; p = p.parent) if (p === a) return true;
+  return false;
+}
+
+/** 野球の動きの種類 */
+export type BBKind =
+  | 'stance' | 'load' | 'swing' | 'whiff' | 'take' | 'sad'
+  | 'set' | 'windup' | 'throw' | 'pump'
+  | 'ready' | 'stand' | 'catchGround' | 'catchFly' | 'catchLine' | 'fthrow' | 'catcher'
+  | 'run' | 'trot' | 'slide';
+/** 野球の動き。t の意味は種類ごと（秒・フレーム・0〜1）。v = 投げる球種による手首の違い。gear = ヘルメット（打つ・走る）かグラブ（守る） */
+export interface BBAnim {
+  kind: BBKind;
+  t: number;
+  lefty: boolean;
+  v?: number;
+  gear?: 'bat' | 'run' | 'field';
+}
 
 /** 野球の動きのキーフレーム（右打ち・右投げで決めて、左は左右を逆にする） */
 interface BBKey {
@@ -3767,17 +3918,42 @@ interface BBKey {
   legR: number;
   spinY: number;
   lean: number;
-  /** バットの向き（体の向きで、前 = +z、左 = +x） */
+  bob?: number;
+  squash?: number;
+  headTilt?: number;
+  /** バットの向き（体の向きで、前 = +z、左 = +x）。ないときはバットを持たない */
   bat?: [number, number, number];
 }
 const BB_STANCE: BBKey = { armR: -2.3, armRz: 0.5, armL: -2.1, armLz: -0.6, legL: 0.12, legR: -0.12, spinY: -0.15, lean: 0.12, bat: [-0.35, 0.85, -0.4] };
+/** 投手が足を上げたのに合わせて、前の足を上げて体をひねる（k = 0〜1） */
+function bbLoad(k: number): BBKey {
+  return { ...BB_STANCE, legL: 0.12 - 0.75 * k, spinY: -0.15 - 0.2 * k, armR: -2.3 + 0.15 * k, bat: [-0.35 - 0.25 * k, 0.85 - 0.1 * k, -0.4 - 0.15 * k] };
+}
+/** 投げたあと（球が来る間）：踏み出した足を下ろして待つ */
+const BB_STRIDE: BBKey = { ...bbLoad(0), legL: -0.18, spinY: -0.28, lean: 0.16, bat: [-0.55, 0.75, -0.55] };
 const BB_SWING: [number, BBKey][] = [
-  [0, BB_STANCE],
+  [0, BB_STRIDE],
   [2, { armR: -2.0, armRz: 0.45, armL: -1.9, armLz: -0.55, legL: -0.25, legR: 0.1, spinY: -0.3, lean: 0.15, bat: [-0.7, 0.45, -0.55] }],
   [4, { armR: -1.5, armRz: 0.35, armL: -1.45, armLz: -0.35, legL: 0.2, legR: -0.2, spinY: 0.55, lean: 0.2, bat: [0.25, -0.05, 1] }],
   [12, { armR: -1.9, armRz: 0.1, armL: -2.2, armLz: -0.6, legL: 0.15, legR: -0.35, spinY: 1.25, lean: 0.05, bat: [0.55, 0.55, -0.6] }],
   [30, { armR: -1.9, armRz: 0.1, armL: -2.2, armLz: -0.6, legL: 0.15, legR: -0.35, spinY: 1.25, lean: 0.05, bat: [0.55, 0.55, -0.6] }],
 ];
+/** 空振り：回りすぎてよろける → 構え直す */
+const BB_WHIFF: [number, BBKey][] = [
+  ...BB_SWING.slice(0, 3),
+  [10, { armR: -1.7, armRz: 0.05, armL: -2.0, armLz: -0.5, legL: 0.3, legR: -0.5, spinY: 1.7, lean: 0.28, bob: -0.08, bat: [0.65, 0.15, -0.75] }],
+  [18, { armR: -1.6, armRz: 0.15, armL: -1.8, armLz: -0.4, legL: -0.4, legR: -0.15, spinY: 1.35, lean: 0.12, bat: [0.45, 0.35, -0.75] }],
+  [36, BB_STANCE],
+];
+/** 見逃し：バットを引いて、体を少し開く */
+const BB_TAKE: [number, BBKey][] = [
+  [0, BB_STRIDE],
+  [6, { armR: -2.55, armRz: 0.35, armL: -2.35, armLz: -0.45, legL: 0.05, legR: -0.1, spinY: 0.15, lean: 0.03, headTilt: -0.05, bat: [-0.12, 1, -0.2] }],
+  [24, { armR: -2.55, armRz: 0.35, armL: -2.35, armLz: -0.45, legL: 0.05, legR: -0.1, spinY: 0.15, lean: 0.03, headTilt: -0.05, bat: [-0.12, 1, -0.2] }],
+  [42, BB_STANCE],
+];
+/** 三振・アウト：肩を落として下を向く（バットは下げる） */
+const BB_SAD: BBKey = { armR: -0.3, armRz: 0.12, armL: -0.25, armLz: -0.12, legL: 0, legR: 0, spinY: 0, lean: 0.16, headTilt: 0.5, bat: [0.15, -1, 0.35] };
 const BB_SET: BBKey = { armR: -0.95, armRz: 0.55, armL: -0.95, armLz: -0.55, legL: 0, legR: 0, spinY: -0.35, lean: 0.05 };
 const BB_WINDUP: [number, BBKey][] = [
   [0, BB_SET],
@@ -3785,10 +3961,46 @@ const BB_WINDUP: [number, BBKey][] = [
   [0.75, { armR: 0.9, armRz: -1.1, armL: -1.5, armLz: 0.1, legL: -0.7, legR: 0.15, spinY: -1.2, lean: 0 }],
   [1, { armR: 0.5, armRz: -1.6, armL: -1.25, armLz: 0.2, legL: -0.85, legR: 0.55, spinY: -0.85, lean: 0.1 }],
 ];
+/** 投げる → 腕を振り切って前に倒れ込む（後ろの足が上がる） → 守る構え */
 const BB_THROW: [number, BBKey][] = [
   [0, { armR: -2.9, armRz: 0, armL: -0.5, armLz: 0.4, legL: -0.85, legR: 0.95, spinY: 0.3, lean: 0.5 }],
-  [8, { armR: -0.2, armRz: 0.7, armL: 0.4, armLz: 0.3, legL: -0.35, legR: -0.6, spinY: 0.6, lean: 0.6 }],
-  [24, BB_SET],
+  [8, { armR: -0.2, armRz: 0.7, armL: 0.4, armLz: 0.3, legL: -0.35, legR: -0.6, spinY: 0.6, lean: 0.5 }],
+  [16, { armR: 0.3, armRz: 0.85, armL: 0.45, armLz: 0.4, legL: -0.25, legR: 0.55, spinY: 0.75, lean: 0.3, bob: -0.04 }],
+  [28, { armR: 0.1, armRz: 0.6, armL: 0.2, armLz: 0.3, legL: -0.25, legR: 0.3, spinY: 0.5, lean: 0.42, bob: -0.05 }],
+  [50, { armR: -0.55, armRz: -0.25, armL: -0.6, armLz: 0.25, legL: -0.2, legR: -0.2, spinY: 0, lean: 0.35, bob: -0.08, squash: 0.96 }],
+];
+/** 三振を取ったガッツポーズ */
+const BB_PUMP: [number, BBKey][] = [
+  [0, BB_SET],
+  [7, { armR: -2.75, armRz: -0.1, armL: -0.3, armLz: 0.15, legL: 0, legR: 0, spinY: -0.2, lean: -0.06, headTilt: -0.25 }],
+  [15, { armR: -1.0, armRz: 0.25, armL: -0.25, armLz: 0.15, legL: -0.35, legR: 0.05, spinY: -0.3, lean: 0.25, headTilt: 0.1, bob: -0.05 }],
+  [40, { armR: -1.0, armRz: 0.25, armL: -0.25, armLz: 0.15, legL: -0.35, legR: 0.05, spinY: -0.3, lean: 0.25, headTilt: 0.1, bob: -0.05 }],
+  [70, BB_SET],
+];
+/** 守備の構え（腰を落として前に体重） */
+const BB_READY: BBKey = { armR: -0.55, armRz: -0.25, armL: -0.6, armLz: 0.25, legL: -0.25, legR: -0.25, spinY: 0, lean: 0.42, bob: -0.12, squash: 0.95, headTilt: -0.3 };
+/** ゴロ：前かがみでグラブを地面に */
+const BB_CATCH_GROUND: BBKey = { armR: -0.75, armRz: 0.1, armL: -0.85, armLz: -0.1, legL: -0.5, legR: 0.3, spinY: 0, lean: 0.62, bob: -0.14, headTilt: 0.1 };
+/** フライ：見上げてグラブを頭の上に */
+const BB_CATCH_FLY: BBKey = { armR: -2.6, armRz: -0.15, armL: -2.95, armLz: 0.15, legL: 0, legR: 0.05, spinY: 0, lean: -0.12, headTilt: -0.6 };
+/** ライナー・塁で送球を受ける：前に踏み込んでグラブを伸ばす */
+const BB_CATCH_LINE: BBKey = { armR: -0.6, armRz: -0.3, armL: -1.65, armLz: 0.2, legL: -1.0, legR: 0.6, spinY: 0.1, lean: 0.5, bob: -0.2 };
+/** 守備の送球：持ち替えて腕を後ろへ → 踏み込んで投げる → 振り切る */
+const BB_FTHROW: [number, BBKey][] = [
+  [0, { ...BB_READY, armL: -1.1, armLz: 0.1, armR: -1.0, armRz: 0.1 }],
+  [6, { armR: 2.1, armRz: -0.45, armL: -1.6, armLz: 0.15, legL: -0.4, legR: 0.1, spinY: -0.75, lean: 0.1 }],
+  [10, { armR: -1.9, armRz: 0.3, armL: 0.3, armLz: 0.3, legL: -0.25, legR: 0.4, spinY: 0.5, lean: 0.45 }],
+  [18, { armR: -0.4, armRz: 0.65, armL: 0.35, armLz: 0.3, legL: -0.2, legR: 0.6, spinY: 0.6, lean: 0.55 }],
+  [30, { armR: -0.2, armRz: 0.1, armL: -0.2, armLz: -0.1, legL: 0, legR: 0, spinY: 0, lean: 0.05 }],
+];
+/** キャッチャー：しゃがんでミットを構える */
+const BB_CATCHER: BBKey = { armR: -0.5, armRz: -0.35, armL: -1.45, armLz: 0.3, legL: -0.75, legR: -0.75, spinY: 0, lean: 0.3, bob: -0.32, squash: 0.88, headTilt: -0.15 };
+/** スライディング：後ろに倒れて足から滑り込む → 立ち上がる */
+const BB_SLIDE: [number, BBKey][] = [
+  [0, { armR: 0.6, armRz: -0.15, armL: -0.6, armLz: 0.15, legL: -0.6, legR: 0.6, spinY: 0, lean: 0.35 }],
+  [6, { armR: -2.2, armRz: -0.4, armL: -2.4, armLz: 0.4, legL: -0.45, legR: -0.2, spinY: 0, lean: -1.05, bob: -0.25, headTilt: 0.35 }],
+  [24, { armR: -2.2, armRz: -0.4, armL: -2.4, armLz: 0.4, legL: -0.45, legR: -0.2, spinY: 0, lean: -1.05, bob: -0.25, headTilt: 0.35 }],
+  [36, { armR: -0.2, armRz: -0.1, armL: -0.2, armLz: 0.1, legL: 0, legR: 0, spinY: 0, lean: 0.05 }],
 ];
 function bbLerp(keys: [number, BBKey][], t: number): BBKey {
   let i = 0;
@@ -3797,17 +4009,118 @@ function bbLerp(keys: [number, BBKey][], t: number): BBKey {
   const [t1, b] = keys[i + 1];
   const k = Math.max(0, Math.min(1, (t - t0) / Math.max(1e-6, t1 - t0)));
   const m = (x: number, y: number) => x + (y - x) * k;
-  const out: BBKey = { armR: m(a.armR, b.armR), armRz: m(a.armRz, b.armRz), armL: m(a.armL, b.armL), armLz: m(a.armLz, b.armLz), legL: m(a.legL, b.legL), legR: m(a.legR, b.legR), spinY: m(a.spinY, b.spinY), lean: m(a.lean, b.lean) };
+  const out: BBKey = {
+    armR: m(a.armR, b.armR), armRz: m(a.armRz, b.armRz), armL: m(a.armL, b.armL), armLz: m(a.armLz, b.armLz),
+    legL: m(a.legL, b.legL), legR: m(a.legR, b.legR), spinY: m(a.spinY, b.spinY), lean: m(a.lean, b.lean),
+    bob: m(a.bob ?? 0, b.bob ?? 0), squash: m(a.squash ?? 1, b.squash ?? 1), headTilt: m(a.headTilt ?? 0, b.headTilt ?? 0),
+  };
   if (a.bat && b.bat) out.bat = [m(a.bat[0], b.bat[0]), m(a.bat[1], b.bat[1]), m(a.bat[2], b.bat[2])];
+  else out.bat = k < 0.5 ? a.bat : b.bat;
   return out;
 }
+/** 走る（全力・ホームランのゆっくり走り・とぼとぼ歩き）。t = 秒 */
+function bbRun(t: number, kind: 'run' | 'trot' | 'sad'): BBKey {
+  if (kind === 'sad') {
+    const c = Math.sin(t * 6);
+    return { ...BB_SAD, legL: -0.35 * c, legR: 0.35 * c, armL: -0.25 + 0.15 * c, armR: -0.3 - 0.15 * c, bat: undefined };
+  }
+  const fast = kind === 'run';
+  const c = Math.sin(t * (fast ? 13 : 8));
+  const legs = fast ? 0.95 : 0.6;
+  const arms = fast ? 1.15 : 0.5;
+  const k: BBKey = {
+    armL: arms * c, armLz: 0.15, armR: -arms * c, armRz: -0.15,
+    legL: -legs * c, legR: legs * c, spinY: c * (fast ? 0.12 : 0.08), lean: fast ? 0.38 : 0.12,
+    bob: Math.abs(Math.cos(t * (fast ? 13 : 8))) * (fast ? 0.07 : 0.05), headTilt: fast ? -0.15 : -0.05,
+  };
+  // ホームランのダイヤモンド一周：片手を突き上げる
+  if (!fast) {
+    k.armR = -2.85 + Math.sin(t * 5) * 0.25;
+    k.armRz = -0.2;
+  }
+  return k;
+}
 /** 野球の動きの姿勢と、バットの向き（バットを持たないときは null） */
-export function bbKeys(kind: 'stance' | 'swing' | 'set' | 'windup' | 'throw', t: number, lefty: boolean): { pose: Partial<Pose>; bat: THREE.Vector3 | null } {
-  const k = kind === 'stance' ? BB_STANCE : kind === 'swing' ? bbLerp(BB_SWING, t) : kind === 'set' ? BB_SET : kind === 'windup' ? bbLerp(BB_WINDUP, t) : bbLerp(BB_THROW, t);
+export function bbKeys(kind: BBKind, t: number, lefty: boolean, v = 0): { pose: Partial<Pose>; bat: THREE.Vector3 | null } {
+  let k: BBKey;
+  switch (kind) {
+    case 'stance': {
+      // 待っている間：バットを小さく回し、体重をかけ直す
+      const w = Math.sin(t * 2.3);
+      const w2 = Math.sin(t * 1.1 + 1);
+      k = { ...BB_STANCE, armR: BB_STANCE.armR + w * 0.08, spinY: BB_STANCE.spinY + w2 * 0.05, lean: BB_STANCE.lean + w2 * 0.03, bat: [-0.35 + w * 0.14, 0.85, -0.4 + Math.cos(t * 2.3) * 0.12] };
+      break;
+    }
+    case 'load': {
+      // 足を上げる（ワインドアップの後半で一番上がり、リリースで踏み出す）
+      const up = t < 0.75 ? Math.sin((t / 0.75) * (Math.PI / 2)) : 1 - (t - 0.75) / 0.25;
+      k = t >= 1 ? BB_STRIDE : bbLoad(Math.max(0, up));
+      break;
+    }
+    case 'swing': k = bbLerp(BB_SWING, t); break;
+    case 'whiff': k = bbLerp(BB_WHIFF, t); break;
+    case 'take': k = bbLerp(BB_TAKE, t); break;
+    case 'sad': k = v ? BB_SAD : bbRun(t, 'sad'); break;
+    case 'set': {
+      // キャッチャーのサインにうなずく（2回）
+      const nod = (c: number) => Math.max(0, Math.sin(((t - c) / 0.28) * Math.PI));
+      k = { ...BB_SET, headTilt: 0.3 * ((t > 0.35 && t < 0.63 ? nod(0.35) : 0) + (t > 0.72 && t < 1.0 ? nod(0.72) : 0)) };
+      break;
+    }
+    case 'windup': k = bbLerp(BB_WINDUP, t); break;
+    case 'throw': {
+      k = bbLerp(BB_THROW, t);
+      // 球種で手首の向きを少しだけ変える（リリースのまわりだけ）
+      const near = Math.max(0, 1 - Math.abs(t - 7) / 6);
+      k.armRz += v * 0.22 * near;
+      break;
+    }
+    case 'pump': k = bbLerp(BB_PUMP, t); break;
+    case 'ready': k = BB_READY; break;
+    case 'stand': k = { armR: -0.12, armRz: -0.12, armL: -0.12, armLz: 0.12, legL: 0, legR: 0, spinY: 0, lean: 0.03, headTilt: -0.05 }; break;
+    case 'catchGround': k = BB_CATCH_GROUND; break;
+    case 'catchFly': k = BB_CATCH_FLY; break;
+    case 'catchLine': k = BB_CATCH_LINE; break;
+    case 'fthrow': k = bbLerp(BB_FTHROW, t); break;
+    case 'catcher': k = BB_CATCHER; break;
+    case 'slide': k = bbLerp(BB_SLIDE, t); break;
+    case 'run':
+    case 'trot':
+      k = bbRun(t, kind);
+      break;
+  }
+  const bob = k.bob ?? 0;
+  const squash = k.squash ?? 1;
+  const headTilt = k.headTilt ?? 0;
   // 左は左右を入れかえ、横の回転（z と体のひねり）を逆にする
   const pose: Partial<Pose> = lefty
-    ? { armR: k.armL, armRz: -k.armLz, armL: k.armR, armLz: -k.armRz, legR: k.legL, legL: k.legR, spinY: -k.spinY, lean: k.lean, spinZ: 0, squash: 1, bob: 0 }
-    : { armR: k.armR, armRz: k.armRz, armL: k.armL, armLz: k.armLz, legL: k.legL, legR: k.legR, spinY: k.spinY, lean: k.lean, spinZ: 0, squash: 1, bob: 0 };
+    ? { armR: k.armL, armRz: -k.armLz, armL: k.armR, armLz: -k.armRz, legR: k.legL, legL: k.legR, spinY: -k.spinY, lean: k.lean, spinZ: 0, squash, bob, headTilt }
+    : { armR: k.armR, armRz: k.armRz, armL: k.armL, armLz: k.armLz, legL: k.legL, legR: k.legR, spinY: k.spinY, lean: k.lean, spinZ: 0, squash, bob, headTilt };
   const bat = k.bat ? new THREE.Vector3(lefty ? -k.bat[0] : k.bat[0], k.bat[1], k.bat[2]).normalize() : null;
   return { pose, bat };
+}
+
+/** キャラごとのバット：木の色・グリップのテープ・マークの色 */
+const BAT_STYLE: Record<string, { wood: number; tape: number; mark: number }> = {
+  guard: { wood: 0x6a4428, tape: 0x1e2430, mark: 0xffd23f },
+  hacker: { wood: 0x1c1f24, tape: 0x1c1f24, mark: 0x2fd27a },
+  thief: { wood: 0x2a2a30, tape: 0xd0306f, mark: 0xd0306f },
+  streamer: { wood: 0xe8d2a8, tape: 0x8a5cff, mark: 0x8a5cff },
+  dopa: { wood: 0xff8a1a, tape: 0x222222, mark: 0xffffff },
+  gacha: { wood: 0x7a6aa0, tape: 0xffd23f, mark: 0xffd23f },
+  courier: { wood: 0xc89a5b, tape: 0x6a3f1e, mark: 0x2fbf71 },
+  ai: { wood: 0xeaf2f8, tape: 0x2aa8d8, mark: 0x2aa8d8 },
+  trainer: { wood: 0x4a2e1a, tape: 0xd42b2b, mark: 0xffffff },
+  threeb: { wood: 0x141018, tape: 0xff4fa3, mark: 0xff4fa3 },
+  menhera: { wood: 0xf3a0c0, tape: 0xffffff, mark: 0xd0407a },
+};
+export function batStyle(charId: string): { wood: number; tape: number; mark: number } {
+  return BAT_STYLE[charId] ?? { wood: 0xc89a5b, tape: 0x222222, mark: 0x3a2a1a };
+}
+/** バットの形（握り・細い所・太くなる所・芯・先の丸み）。手で握る所が原点、先が +y */
+export function batGeometry(): THREE.LatheGeometry {
+  const pts: [number, number][] = [
+    [0, -0.085], [0.03, -0.083], [0.036, -0.07], [0.034, -0.06], [0.02, -0.05], [0.019, 0.15], [0.022, 0.3], [0.033, 0.45], [0.044, 0.58], [0.048, 0.68], [0.048, 0.76], [0.044, 0.785], [0.03, 0.797], [0, 0.8],
+  ];
+  return new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), 14);
 }

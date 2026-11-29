@@ -7,7 +7,7 @@ import { defaultCostume } from '../shared/costumes';
 import { Baseball, BASES, BAT_SKILLS, BB, FIELD_POS, bbHand, handText, skillBase, type BBPlay, BBCpu, BB_RESULT_NAMES, bbRep, bbStats, pitchKmh, pitchShift, PITCH_KINDS, PITCH_NAMES, PITCH_SKILLS, type BBPlayer, type BBSetup, type PitchKind } from '../shared/baseball';
 import { BTN_A, BTN_B } from '../shared/types';
 import type { InputState, ViewFighter } from '../shared/types';
-import { FighterModel } from './fighterModel';
+import { FighterModel, batGeometry, batStyle, type BBAnim } from './fighterModel';
 import { Stadium } from './stadium';
 
 /** 野球のスタジアム（種類はあとで増やす） */
@@ -40,7 +40,16 @@ const UNIFORMS: { main: number; sub: number; accent: number; pants: number; shoe
 ];
 /** 体の服だけユニフォームの色にして作る（帽子・眼鏡など、キャラの小物はいつもの服の色のまま） */
 function uniformModel(charId: string, team: number): FighterModel {
-  return new FighterModel(getCharacter(charId), defaultCostume(charId), TEAM_COLORS[team % 2], UNIFORMS[team % 2]);
+  return new FighterModel(getCharacter(charId), defaultCostume(charId), TEAM_COLORS[team % 2], UNIFORMS[team % 2], { num: UNIFORM_NUMS[charId] ?? 99, team: team % 2, thr: bbHand(charId).thr });
+}
+/** 背番号（キャラごとに固定） */
+const UNIFORM_NUMS: Record<string, number> = { guard: 8, hacker: 1, thief: 3, streamer: 11, dopa: 5, gacha: 77, courier: 24, ai: 10, trainer: 55, threeb: 33, menhera: 18 };
+/** 投げる球種による手首の向きの違い（見た目だけ。ばれないくらい小さく） */
+const PITCH_WRIST: Record<string, number> = { straight: 0, curve: -1, slider: 0.8, shoot: -0.6, fork: 0.3 };
+/** ベンチの位置（チームの色 0 = 1塁側、1 = 3塁側）：アウトになった走者が戻る所 */
+function dugoutAt(colorTeam: number): [number, number] {
+  const side = colorTeam === 0 ? -1 : 1;
+  return [side * 21 * 0.7071, 5 * 0.7071];
 }
 
 /** 確定演出を出すホームラン：フェンスの上をこの高さ（m）以上で越える当たり */
@@ -96,7 +105,17 @@ export class BaseballScreen {
   private camLook = new THREE.Vector3();
   private msgT = 0;
   private swingT = -1;
+  /** 打者の動き：振った・空振り（よろける）・見逃し */
+  private batAnim: 'swing' | 'whiff' | 'take' = 'swing';
   private pitchAnimT = -1;
+  private pitchWrist = 0;
+  /** ピッチャー：構えてからの秒（サインにうなずく）・三振のガッツポーズ */
+  private setT = 0;
+  private pumpT = -1;
+  /** 打ったあと放り投げたバット */
+  private tossBat: { g: THREE.Group; v: THREE.Vector3; spin: number; play: number } | null = null;
+  /** スライディングの土ぼこりを出したプレー（同じ走者で何度も出さない） */
+  private dusted = new Set<string>();
   private disposables: { dispose(): void }[] = [];
   /** 球の通り道の残像 */
   private trail: THREE.Mesh[] = [];
@@ -504,14 +523,22 @@ export class BaseballScreen {
     switch (e.k) {
       case 'pitch':
         this.pitchAnimT = 0;
+        this.pitchWrist = PITCH_WRIST[e.type] ?? 0;
         this.hooks.sound('pitch');
         break;
       case 'swing':
         this.swingT = 0;
+        this.batAnim = 'swing';
         this.hooks.sound('swing');
         break;
       case 'contact': {
         this.hooks.sound(e.sweet ? 'hitSweet' : 'hit');
+        // バット：芯なら光る、芯を外したら震える
+        const bm = this.models.get(this.game.batter.slot)?.model;
+        if (bm) {
+          if (e.sweet) bm.batFlash = 1;
+          else bm.batShake = 1;
+        }
         this.showSpeed();
         this.showTiming();
         // ホームラン確定の演出：打った瞬間に分かる（金色の光・文字・軌跡）
@@ -528,6 +555,12 @@ export class BaseballScreen {
         break;
       }
       case 'call':
+        // 空振りはよろける。振らなかったら見逃しの動き
+        if (e.c === 'whiff') this.batAnim = 'whiff';
+        else if ((e.c === 'strike' || e.c === 'ball') && this.swingT < 0) {
+          this.batAnim = 'take';
+          this.swingT = 0;
+        }
         if (e.c === 'whiff' || e.c === 'foul') this.showTiming();
         if (e.c !== 'foul') this.showSpeed();
         if (e.c === 'strike') say('ストライク！', 'strike');
@@ -544,6 +577,8 @@ export class BaseballScreen {
         // ホームランは大きなファンファーレと花火、点が入ったら明るいファンファーレ
         this.hooks.sound(e.r === 'homer' ? 'homer' : e.runs > 0 ? 'score' : hit ? 'cheer' : 'out');
         if (e.r === 'homer') this.fireworks();
+        // 三振を取ったらピッチャーがガッツポーズ
+        if (e.r === 'strikeout') this.pumpT = 0;
         // 観客が立ち上がって跳ねる・大型ビジョンに大きく出す
         if (e.r === 'homer' || e.runs > 0) {
           this.stadium.cheer(e.r === 'homer' ? 1 : 0.7);
@@ -600,6 +635,71 @@ export class BaseballScreen {
       }
     }
   }
+  /** 打った人が走り出すときにバットを放る（転がって止まる。次の打席で消える） */
+  private updateTossBat(pl: BBPlay | null, dt: number): void {
+    const g = this.game;
+    if (!pl || pl.kind === 'foul') {
+      if (this.tossBat) {
+        this.scene.remove(this.tossBat.g);
+        this.tossBat.g.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.isMesh) {
+            m.geometry.dispose();
+            (m.material as THREE.Material).dispose();
+          }
+        });
+        this.tossBat = null;
+      }
+      return;
+    }
+    if (g.playT > BB.runStart && (!this.tossBat || this.tossBat.play !== pl.id)) {
+      if (this.tossBat) this.updateTossBat(null, 0);
+      const bs = bbHand(g.batter.charId).bat === 'L' ? -1 : 1;
+      const st = batStyle(g.batter.charId);
+      const grp = new THREE.Group();
+      grp.add(new THREE.Mesh(batGeometry(), new THREE.MeshLambertMaterial({ color: st.wood })));
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.0462, 0.0478, 0.045, 14, 1, true), new THREE.MeshLambertMaterial({ color: st.mark }));
+      band.position.y = 0.62;
+      grp.add(band);
+      grp.scale.setScalar(getCharacter(g.batter.charId).scale);
+      grp.position.set(0.95 * bs - bs * 0.3, 1.0, 0.4);
+      grp.rotation.set(0, 0, bs * 1.2);
+      this.scene.add(grp);
+      this.tossBat = { g: grp, v: new THREE.Vector3(bs * 1.6, 2.6, -1.2), spin: 13 * bs, play: pl.id };
+    }
+    const tb = this.tossBat;
+    if (!tb) return;
+    if (tb.g.position.y > 0.05 || tb.v.y > 0) {
+      tb.v.y -= 9.8 * dt;
+      tb.g.position.addScaledVector(tb.v, dt);
+      tb.g.rotation.z += tb.spin * dt;
+      tb.g.rotation.x += tb.spin * 0.3 * dt;
+      if (tb.g.position.y <= 0.05) {
+        // 地面で止まる（横に寝かせる）
+        tb.g.position.y = 0.05;
+        tb.v.set(0, 0, 0);
+        tb.g.rotation.set(Math.PI / 2, tb.g.rotation.z, 0.3);
+      }
+    }
+  }
+
+  /** スライディングの土ぼこり */
+  private dust(x: number, z: number): void {
+    if (!this.sparkGeo) {
+      this.sparkGeo = new THREE.SphereGeometry(0.35, 6, 4);
+      this.disposables.push(this.sparkGeo);
+    }
+    for (let i = 0; i < 12; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: i % 2 ? 0xd9b07a : 0xc6925c, transparent: true, opacity: 0.8, depthWrite: false });
+      const m = new THREE.Mesh(this.sparkGeo, mat);
+      m.scale.setScalar(0.5 + (i % 3) * 0.2);
+      m.position.set(x, 0.3, z);
+      this.scene.add(m);
+      const a = (i / 12) * Math.PI * 2;
+      this.sparks.push({ m, v: new THREE.Vector3(Math.cos(a) * 2.2, 2.4 + (i % 4) * 0.5, Math.sin(a) * 2.2), life: 0.75 });
+    }
+  }
+
   private updateSparks(dt: number): void {
     for (const sp of this.sparks) {
       sp.life -= dt;
@@ -695,15 +795,64 @@ export class BaseballScreen {
   }
 
   /** キャラを置いて動かす（走る・投げる・構える） */
-  private place(model: FighterModel, charId: string, x: number, z: number, turn: number, state: 'idle' | 'run', move: ViewFighter['move'], frame: number, dt: number): void {
+  private place(model: FighterModel, charId: string, x: number, z: number, turn: number, state: 'idle' | 'run', move: ViewFighter['move'], frame: number, dt: number, bb: BBAnim | null = null, y = 0): void {
     model.previewTurn = turn;
+    model.bb = bb;
     const v: ViewFighter = {
       slot: 0, x: 0, y: 0, facing: 1, state: move ? 'attack' : state, stateTime: Math.floor(this.time * 60), move, moveFrame: frame,
       damage: 0, stocks: 1, invuln: false, shield: 1, charge: 0, kos: 0, falls: 0, out: false, poison: false, fx: 0,
     };
     model.update(v, getCharacter(charId), this.time, dt);
     model.root.visible = true;
-    model.root.position.set(x, 0, z);
+    model.root.position.set(x, y, z);
+  }
+
+  /** 送球を受けに塁に入る守備の番号（いなければ -1） */
+  private coverOf(pl: BBPlay, b: number): number {
+    if (b < 0 || pl.selfTag) return -1;
+    return b === 0 ? (pl.f === 2 ? 0 : 2) : b === 1 ? (pl.f === 4 ? 3 : 4) : b === 2 ? (pl.f === 5 ? 4 : 5) : 1;
+  }
+
+  /** 守備の動き：構え・走る・捕る（ゴロ・フライ・ライナー）・送球・塁で受ける */
+  private fielderAnim(pl: BBPlay | null, i: number, t: number, run: boolean, charId: string): { bb: BBAnim; face?: [number, number] } {
+    const lefty = bbHand(charId).thr === 'L';
+    const g = this.game;
+    const a = (kind: BBAnim['kind'], tt = this.time): { bb: BBAnim } => ({ bb: { kind, t: tt, lefty, gear: 'field' } });
+    if (!pl) return a(g.phase === 'pitch' ? (i === 1 ? 'catcher' : 'ready') : 'stand');
+    // 投げる（捕った人の送球・ダブルプレーの転送）
+    const throwWin = (at: number, to: number) => t >= at - 10 && t < at + 20 ? { bb: { kind: 'fthrow', t: t - (at - 10), lefty, gear: 'field' } as BBAnim, face: BASES[to] as [number, number] } : null;
+    if (i === pl.f && pl.throwTo >= 0 && !pl.selfTag && t >= pl.tf) {
+      const w = throwWin(pl.throwAt, pl.throwTo);
+      if (w) return w;
+    }
+    if (pl.relayTo !== undefined && pl.relayAt !== undefined && i === this.coverOf(pl, pl.throwTo) && t >= pl.throwArrive) {
+      const w = throwWin(pl.relayAt, pl.relayTo);
+      if (w) return w;
+    }
+    // 捕る
+    if (i === pl.f && (pl.kind === 'catch' || pl.kind === 'field') && t >= pl.tf - 14 && t <= pl.tf + 8) {
+      if (pl.kind === 'field') return a('catchGround');
+      return a(g.playBall(pl.tf).y > 2.1 ? 'catchFly' : 'catchLine');
+    }
+    // 塁で送球を受ける（足を伸ばしてグラブを出す）
+    const recv = (who: number, arrive: number | undefined) => who === i && arrive !== undefined && t >= arrive - 10 && t <= arrive + 8;
+    if (recv(this.coverOf(pl, pl.throwTo), pl.throwArrive) || (pl.relayTo === 0 && recv(pl.f === 2 ? 0 : 2, pl.relayArrive))) return a('catchLine');
+    if (run) return a('run');
+    if (i === 1 && t < 30) return a('catcher');
+    return a(t < BB.fieldReact + 15 ? 'ready' : 'stand');
+  }
+
+  /** 走者が塁に着くフレーム */
+  private arriveAt(from: number, to: number, start = BB.runStart): number {
+    const pts: [number, number][] = [[0, 0], BASES[0], BASES[1], BASES[2], [0, 0]];
+    let d = 0;
+    for (let i = from + 1; i < to + 1; i++) d += Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+    return start + (d / BB.runV) * 60;
+  }
+
+  /** アウトが決まるフレーム（フライを捕った・送球が届いた） */
+  private outAt(pl: BBPlay, r: BBPlay['runners'][number]): number {
+    return pl.kind === 'catch' && r.from < 0 ? pl.tf : pl.relayTo === r.to && r.from < 0 && pl.relayArrive !== undefined ? pl.relayArrive : pl.throwArrive;
   }
 
   /** プレー中の守備の位置（打球へ走る・塁に入る）。t = プレーが始まってからのフレーム */
@@ -777,7 +926,7 @@ export class BaseballScreen {
   }
 
   /** 守備（ピッチャー以外の8人）と走者を置く。pose = ピッチャー・バッターを置く関数 */
-  private updateFieldAndRunners(pl: BBPlay | null, t: number, dt: number, pose: (slot: number, x: number, z: number, turn: number, move: ViewFighter['move'], frame: number) => void): void {
+  private updateFieldAndRunners(pl: BBPlay | null, t: number, dt: number, pose: (slot: number, x: number, z: number, turn: number, move: ViewFighter['move'], frame: number, bb?: BBAnim | null) => void): void {
     const g = this.game;
     const chars = this.fieldChars();
     const team = 1 - g.half;
@@ -788,17 +937,19 @@ export class BaseballScreen {
       const c = chars[i];
       const m = this.extra(`f${i}`, c.charId, c.costume, team);
       const at = this.fielderAt(pl, i, t);
-      // ボールの方を向く（プレー中）。ふだんはホームの方
-      const turn = ball ? Math.atan2(ball.x - at.x, ball.z - at.z) : Math.atan2(-at.x, -at.z);
-      const throwing = pl && i === pl.f && pl.throwTo >= 0 && t >= pl.throwAt && t < pl.throwAt + 18;
-      this.place(m, c.charId, at.x, at.z, turn, at.run ? 'run' : 'idle', throwing ? 'jab' : null, throwing ? Math.floor(t - pl!.throwAt) : 0, dt);
+      const an = this.fielderAnim(pl, i, t, at.run, c.charId);
+      // 投げるときは投げる先、プレー中はボール、ふだんはホームの方を向く
+      const turn = an.face ? Math.atan2(an.face[0] - at.x, an.face[1] - at.z) : ball && Math.hypot(ball.x - at.x, ball.z - at.z) > 0.3 ? Math.atan2(ball.x - at.x, ball.z - at.z) : Math.atan2(-at.x, -at.z);
+      this.place(m, c.charId, at.x, at.z, turn, at.run ? 'run' : 'idle', null, 0, dt, an.bb);
     }
     // ピッチャーが打球を捕りに行く
     // ピッチャーが打球を捕りに行く・ファーストが捕ったときは1塁に入る
     const pitcherCover = !!pl && pl.f === 2 && !pl.selfTag && (pl.throwTo === 0 || pl.relayTo === 0);
     if (pl && (pl.f === 0 || pitcherCover)) {
       const at = this.fielderAt(pl, 0, t);
-      pose(g.pitcher.slot, at.x, at.z, ball ? Math.atan2(ball.x - at.x, ball.z - at.z) : Math.PI, null, 0);
+      const an = this.fielderAnim(pl, 0, t, at.run, g.pitcher.charId);
+      const turn = an.face ? Math.atan2(an.face[0] - at.x, an.face[1] - at.z) : ball && Math.hypot(ball.x - at.x, ball.z - at.z) > 0.3 ? Math.atan2(ball.x - at.x, ball.z - at.z) : Math.PI;
+      pose(g.pitcher.slot, at.x, at.z, turn, null, 0, an.bb);
     }
     // 走者：プレー中は走る。それ以外は塁に立つ
     const bat = g.teamPlayers(g.half);
@@ -806,13 +957,42 @@ export class BaseballScreen {
     if (pl) {
       // 打った人はバッターボックスを出て走る
       if (t > BB.runStart) this.models.get(g.batter.slot)!.model.root.visible = false;
+      const lefty = (slot: number) => bbHand(who(slot)?.charId ?? '').bat === 'L';
       for (const r of pl.runners) {
         const p = who(r.slot);
         if (!p) continue;
+        const m = this.extra(`r${r.from}`, p.charId, p.costume, p.team);
+        // アウトになった人：少しして、肩を落としてベンチへ歩いて戻る
+        if (r.out) {
+          const t0 = this.outAt(pl, r) + 24;
+          if (t > t0) {
+            const s0 = this.runnerAt(r.from, r.to, t0, r.start);
+            const [dx, dz] = dugoutAt(this.teamColor(g.half));
+            const len = Math.hypot(dx - s0.x, dz - s0.z);
+            const d = (2.2 * (t - t0)) / 60;
+            if (d >= len) continue;
+            const k = d / len;
+            this.place(m, p.charId, s0.x + (dx - s0.x) * k, s0.z + (dz - s0.z) * k, Math.atan2(dx - s0.x, dz - s0.z), 'run', null, 0, dt, { kind: 'sad', t: this.time, lefty: lefty(r.slot), gear: 'run' });
+            continue;
+          }
+        }
         const at = this.runnerAt(r.from, r.to, t, r.start);
-        // アウトになった人・ホームにかえった人は、少しして消える
+        // ホームにかえった人は、少しして消える
         if (at.done && (r.out || r.to === 3) && t > pl.end + 30) continue;
-        this.place(this.extra(`r${r.from}`, p.charId, p.costume, p.team), p.charId, at.x - (at.done ? 0.8 : 0), at.z, at.turn, at.run ? 'run' : 'idle', null, 0, dt);
+        // ぎりぎりの勝負になる塁にはスライディング（送球が届くのと着くのが近いとき）
+        const arrive = this.arriveAt(r.from, r.to, r.start);
+        const tight = pl.kind !== 'homer' && r.to <= 3 && ((pl.throwTo === r.to && Math.abs(arrive - pl.throwArrive) < 14) || (pl.relayTo === r.to && pl.relayArrive !== undefined && Math.abs(arrive - pl.relayArrive) < 14));
+        let bb: BBAnim;
+        if (tight && t >= arrive - 8 && t < arrive + 28) {
+          bb = { kind: 'slide', t: t - (arrive - 8), lefty: false, gear: 'run' };
+          const key = `${pl.id}:${r.from}`;
+          if (t >= arrive - 2 && !this.dusted.has(key)) {
+            this.dusted.add(key);
+            this.dust(at.x, at.z);
+          }
+        } else if (at.run) bb = { kind: pl.kind === 'homer' ? 'trot' : 'run', t: this.time, lefty: false, gear: 'run' };
+        else bb = { kind: 'stand', t: this.time, lefty: false, gear: 'run' };
+        this.place(m, p.charId, at.x - (at.done && !tight ? 0.8 : 0), at.z, at.turn, at.run ? 'run' : 'idle', null, 0, dt, bb);
       }
       return;
     }
@@ -820,15 +1000,23 @@ export class BaseballScreen {
       if (!g.bases[i]) continue;
       const p = who(g.runners[i]);
       if (!p) continue;
+      // 次の塁の方へ少しリードして、ピッチャーの方を向いて構える
       const [bx, bz] = BASES[i];
-      this.place(this.extra(`r${i}`, p.charId, p.costume, p.team), p.charId, bx - Math.sign(bx || 1) * 0.9, bz - 0.4, Math.atan2(-bx, -bz), 'idle', null, 0, dt);
+      const [nx, nz] = i < 2 ? BASES[i + 1] : [0, 0];
+      const len = Math.hypot(nx - bx, nz - bz);
+      const lead = g.phase === 'pitch' ? 2.2 : 1.4;
+      const x = bx + ((nx - bx) / len) * lead;
+      const z = bz + ((nz - bz) / len) * lead;
+      // 3塁はファウルグラウンドへ外す（打球の通り道をあける）
+      const off = i === 2 ? 0.9 : 0;
+      this.place(this.extra(`r${i}`, p.charId, p.costume, p.team), p.charId, x + off, z - off * 0.3, Math.atan2(-x, BB.releaseZ - z), 'idle', null, 0, dt, { kind: 'ready', t: this.time, lefty: false, gear: 'run' });
     }
   }
 
   private updateScene(dt: number): void {
     const g = this.game;
     // 選手の位置と動き
-    const pose = (slot: number, x: number, z: number, turn: number, move: ViewFighter['move'], frame: number, bb: FighterModel['bb'] = null) => {
+    const pose = (slot: number, x: number, z: number, turn: number, move: ViewFighter['move'], frame: number, bb: BBAnim | null = null) => {
       const m = this.models.get(slot);
       if (!m) return;
       m.model.bb = bb;
@@ -850,26 +1038,40 @@ export class BaseballScreen {
     if (this.swingT >= 0) this.swingT += dt * 60;
     if (this.pitchAnimT >= 0) this.pitchAnimT += dt * 60;
     if (!g.finished || g.phase === 'end') {
-      // バッター（右打ち：バッター視点で画面の左のボックス = x のプラス側）。ホームベースの方を向いて構え、振ったら横の大技
-      const sw = this.swingT >= 0 && this.swingT < 26 ? Math.floor(this.swingT) : -1;
+      // バッター（右打ち：バッター視点で画面の左のボックス = x のプラス側）。ホームベースの方を向いて構える
       const bs = bbHand(g.batter.charId).bat === 'L' ? -1 : 1;
-      // バットを持って構え、振ったらスイング
-      pose(g.batter.slot, 0.95 * bs, 0.15, (-Math.PI / 2) * bs, null, 0, { kind: sw >= 0 ? 'swing' : 'stance', t: Math.max(0, this.swingT), lefty: bs < 0 });
-      // ピッチャー（キャッチャーの方を向く）。投げたら前へ突く動き
-      const pt = this.pitchAnimT >= 0 && this.pitchAnimT < 20 ? Math.floor(this.pitchAnimT) : -1;
-      // 投球モーション：大きく振りかぶる → 手を離すと前へ突く
+      const bLefty = bs < 0;
+      const animLen = this.batAnim === 'swing' ? 30 : this.batAnim === 'whiff' ? 36 : 42;
+      let bbb: BBAnim;
+      if (g.phase === 'result' && g.lastResult === 'strikeout' && !g.play) bbb = { kind: 'sad', t: 0, lefty: bLefty, v: 1 };
+      else if (this.swingT >= 0 && this.swingT < animLen) bbb = { kind: this.batAnim, t: this.swingT, lefty: bLefty };
+      // 投手が足を上げたら、こちらも足を上げてタイミングを取る。投げたら踏み出して待つ
+      else if (g.phase === 'pitch') bbb = { kind: 'load', t: g.windup > 0 ? 1 - g.windup / BB.windup : 1, lefty: bLefty };
+      else bbb = { kind: 'stance', t: this.time, lefty: bLefty };
+      pose(g.batter.slot, 0.95 * bs, 0.15, (-Math.PI / 2) * bs, null, 0, bbb);
+      // ピッチャー：サインにうなずく → 足を上げて振りかぶる → 投げて倒れ込む → 守る構え。三振を取ったらガッツポーズ
       const winding = g.phase === 'pitch' && g.windup > 0;
-      // セットポジション → 足を上げて振りかぶる → 腕を振り下ろして投げる
       const lefty = bbHand(g.pitcher.charId).thr === 'L';
-      const pbb: FighterModel['bb'] = winding ? { kind: 'windup', t: 1 - g.windup / BB.windup, lefty } : this.pitchAnimT >= 0 ? { kind: 'throw', t: this.pitchAnimT, lefty } : { kind: 'set', t: 0, lefty };
+      if (g.phase === 'ready' || g.phase === 'aim') this.setT += dt;
+      else this.setT = 0;
+      if (this.pumpT >= 0) this.pumpT += dt * 60;
+      if (this.pumpT > 70) this.pumpT = -1;
+      const pbb: BBAnim = winding
+        ? { kind: 'windup', t: 1 - g.windup / BB.windup, lefty }
+        : this.pitchAnimT >= 0
+          ? { kind: 'throw', t: this.pitchAnimT, lefty, v: this.pitchWrist }
+          : this.pumpT >= 0
+            ? { kind: 'pump', t: this.pumpT, lefty }
+            : { kind: 'set', t: g.phase === 'ready' || g.phase === 'aim' ? this.setT : 9, lefty };
       pose(g.pitcher.slot, 0.05 * (lefty ? -1 : 1), BB.releaseZ + 0.6, Math.PI, null, 0, pbb);
     }
-    if (this.swingT > 30) this.swingT = -1;
-    if (this.pitchAnimT > 24) this.pitchAnimT = -1;
+    if (this.swingT > 44) this.swingT = -1;
+    if (this.pitchAnimT > 52) this.pitchAnimT = -1;
     // 守備と走者
     for (const e of this.extras.values()) e.model.root.visible = false;
     const pl = g.play && (g.phase === 'hit' || g.phase === 'result') ? g.play : null;
     if (!g.finished || g.phase === 'end') this.updateFieldAndRunners(pl, g.playT, dt, pose);
+    this.updateTossBat(pl, dt);
     // ボール
     // 打つ側から見ると、近づく球は遠近で手元ほど速く見えるので、見た目だけ手元で少しゆっくりにする（ホームベースに着く時は同じ）
     const batView = this.role === 'bat' || this.watchBat;
@@ -1279,6 +1481,7 @@ export class BaseballScreen {
   }
 
   dispose(): void {
+    this.updateTossBat(null, 0);
     this.stadium.dispose();
     for (const m of this.models.values()) {
       this.scene.remove(m.model.root);
