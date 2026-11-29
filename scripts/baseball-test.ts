@@ -532,6 +532,17 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8, skill = false) => {
   void bat;
 }
 
+// ---- 1塁の近くでファーストが捕ったら、投げずに自分で1塁を踏む（だれもいない1塁へ投げない）
+{
+  const hit = (speed: number, launch: number, spray: number): HitInit => {
+    const la = (launch * Math.PI) / 180;
+    const sa = (spray * Math.PI) / 180;
+    return { x: 0, y: 0.8, z: 0.3, vx: Math.cos(la) * Math.sin(sa) * speed, vy: Math.sin(la) * speed, vz: Math.cos(la) * Math.cos(sa) * speed, spray, launch };
+  };
+  const pl = computePlay(9, hit(20, -4, -38), [false, false, false], [-1, -1, -1], 0, false, 0);
+  check('ファーストが1塁の近くで捕ったら、自分で1塁を踏んでアウト', pl.result === 'groundout' && FIELD_POS[pl.f].id === '1B' && pl.selfTag === true, `${pl.result} ${FIELD_POS[pl.f]?.id} 自分で踏む ${pl.selfTag}`);
+}
+
 void N;
 
 process.exit(fail ? 1 : 0);

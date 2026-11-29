@@ -331,6 +331,7 @@ export class BaseballScreen {
       <button type="button" class="bb-bskill"></button>
       <div class="bb-rep"></div>
       <div class="bb-runlabel"></div>
+      <div class="bb-auto"></div>
       <div class="bb-msg"></div>
       <div class="bb-help"></div>`;
     uiRoot.appendChild(this.ui);
@@ -695,15 +696,23 @@ export class BaseballScreen {
       const k = t1 <= t0 ? 1 : Math.max(0, Math.min(1, (t - t0) / (t1 - t0)));
       return { x: home.x + (tx - home.x) * k, z: home.z + (tz - home.z) * k, run: k > 0 && k < 1 };
     };
-    if (i === pl.f) return toward(pl.fx, pl.fz, i === 0 ? BB.fieldReact + 10 : BB.fieldReact, pl.tf);
+    if (i === pl.f) {
+      // 自分で塁を踏むときは、捕ったあと塁まで走る
+      if (pl.selfTag && t > pl.tf && pl.throwTo >= 0) {
+        const [bx, bz] = BASES[pl.throwTo];
+        const k = Math.max(0, Math.min(1, (t - pl.tf) / Math.max(1, pl.throwArrive - pl.tf)));
+        return { x: pl.fx + (bx - pl.fx) * k, z: pl.fz + (bz - pl.fz) * k, run: k < 1 };
+      }
+      return toward(pl.fx, pl.fz, i === 0 ? BB.fieldReact + 10 : BB.fieldReact, pl.tf);
+    }
     // 送球を受ける人が塁に入る：1塁＝ファースト（捕ったのがファーストならピッチャー）、2塁＝ショートかセカンド、3塁＝サード、ホーム＝キャッチャー
     const b = pl.throwTo;
-    if (b >= 0) {
+    if (b >= 0 && !pl.selfTag) {
       const cover = b === 0 ? (pl.f === 2 ? 0 : 2) : b === 1 ? (pl.f === 4 ? 3 : 4) : b === 2 ? (pl.f === 5 ? 4 : 5) : 1;
       if (i === cover) return toward(BASES[b][0] + (b === 0 ? 0.6 : 0), BASES[b][1] - 0.6, BB.fieldReact, Math.min(pl.throwArrive, pl.tf + 30));
-      // ダブルプレーの転送はファーストが1塁で受ける
-      if (pl.relayTo === 0 && i === 2 && pl.f !== 2) return toward(BASES[0][0] + 0.6, BASES[0][1] - 0.6, BB.fieldReact, pl.tf + 30);
     }
+    // ダブルプレーの転送はファーストが1塁で受ける（捕ったのがファーストならピッチャー）
+    if (pl.relayTo === 0 && i === (pl.f === 2 ? 0 : 2)) return toward(BASES[0][0] + 0.6, BASES[0][1] - 0.6, BB.fieldReact, pl.tf + 30);
     return { x: home.x, z: home.z, run: false };
   }
 
@@ -711,7 +720,6 @@ export class BaseballScreen {
   private playBallPos(pl: BBPlay, t: number): { x: number; y: number; z: number } {
     const g = this.game;
     if ((pl.kind !== 'catch' && pl.kind !== 'field') || t < pl.tf) return g.playBall(t);
-    if (pl.throwTo < 0 || t < pl.throwAt) return { x: pl.fx, y: 1.1, z: pl.fz };
     // ダブルプレー：塁で受けてから1塁へ転送
     if (pl.relayTo !== undefined && pl.relayAt !== undefined && pl.relayArrive !== undefined && t >= pl.throwArrive) {
       const a = BASES[pl.throwTo];
@@ -720,6 +728,12 @@ export class BaseballScreen {
       const k2 = Math.min(1, (t - pl.relayAt) / Math.max(1, pl.relayArrive - pl.relayAt));
       return { x: a[0] + (r[0] - a[0]) * k2, y: 1.1 + Math.sin(k2 * Math.PI) * 1.2, z: a[1] + (r[1] - a[1]) * k2 };
     }
+    // 自分で塁を踏むときは、球は捕った人の手の中
+    if (pl.selfTag && pl.f >= 0) {
+      const at = this.fielderAt(pl, pl.f, t);
+      return { x: at.x, y: 1.1, z: at.z };
+    }
+    if (pl.throwTo < 0 || t < pl.throwAt) return { x: pl.fx, y: 1.1, z: pl.fz };
     const to = BASES[pl.throwTo];
     const k = Math.min(1, (t - pl.throwAt) / Math.max(1, pl.throwArrive - pl.throwAt));
     const d = Math.hypot(to[0] - pl.fx, to[1] - pl.fz);
@@ -762,7 +776,9 @@ export class BaseballScreen {
       this.place(m, c.charId, at.x, at.z, turn, at.run ? 'run' : 'idle', throwing ? 'jab' : null, throwing ? Math.floor(t - pl!.throwAt) : 0, dt);
     }
     // ピッチャーが打球を捕りに行く
-    if (pl && pl.f === 0) {
+    // ピッチャーが打球を捕りに行く・ファーストが捕ったときは1塁に入る
+    const pitcherCover = !!pl && pl.f === 2 && !pl.selfTag && (pl.throwTo === 0 || pl.relayTo === 0);
+    if (pl && (pl.f === 0 || pitcherCover)) {
       const at = this.fielderAt(pl, 0, t);
       pose(g.pitcher.slot, at.x, at.z, ball ? Math.atan2(ball.x - at.x, ball.z - at.z) : Math.PI, null, 0);
     }
@@ -1000,6 +1016,16 @@ export class BaseballScreen {
         for (const m of this.trail) m.visible = false;
       } else this.ball.scale.setScalar(1);
     } else this.ball.scale.setScalar(1);
+    // 投げる番：時間が来ると自動で投げるので、残り10秒からカウントダウンを出す
+    const auto = this.ui.querySelector<HTMLElement>('.bb-auto')!;
+    const autoSec = Math.ceil(g.timer / 60);
+    const showAuto = role === 'pitch' && g.phase === 'aim' && autoSec <= 10;
+    if (showAuto) {
+      const html = `<b>${autoSec}</b>秒後に自動で投げます`;
+      if (auto.innerHTML !== html) auto.innerHTML = html;
+    }
+    auto.classList.toggle('show', showAuto);
+    auto.classList.toggle('hurry', showAuto && autoSec <= 3);
     // 打った人の頭の上に、何塁まで走るか。上の塁の表示も、走者が着いた塁から光る
     const lab = this.ui.querySelector<HTMLElement>('.bb-runlabel')!;
     const batR = pl?.runners.find((r) => r.from === -1);

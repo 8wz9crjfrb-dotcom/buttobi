@@ -215,6 +215,8 @@ export const BB = {
   runnerDare: 10,
   /** ダブルプレーで、塁で捕ってから1塁へ投げるまで（フレーム） */
   relayTransfer: 12,
+  /** 内野がこの距離（m）より塁の近くで捕ったら、投げずに自分で塁を踏む */
+  selfTagDist: 6,
   /** 内野ゴロの間に3塁走者がホームをねらう目安（フレーム）と、守備がタッチプレーでホームに投げる目安（フレーム） */
   runnerDare3: 40,
   tagMargin: 25,
@@ -1293,6 +1295,8 @@ export interface BBPlay {
   runners: { slot: number; from: number; to: number; out?: boolean; start?: number }[];
   /** 打った人以外がアウトになったとき（「2塁でアウト」など） */
   note?: string;
+  /** 送球せず、捕った人が自分で塁を踏む */
+  selfTag?: boolean;
   /** 2つ目の送球（ダブルプレーで1塁へ）：投げる先・投げるフレーム・届くフレーム */
   relayTo?: number;
   relayAt?: number;
@@ -1449,7 +1453,12 @@ export function computePlay(id: number, h0: HitInit, bases: boolean[], runners: 
   play.tf = tf;
   play.fx = ball.x;
   play.fz = ball.z;
-  const tThrow = (base: number) => tf + BB.transfer + (60 * Math.hypot(BASES[base][0] - ball.x, BASES[base][1] - ball.z)) / BB.throwV;
+  // 内野が塁の近くで捕ったら、投げずに自分で塁を踏む（走って入る）
+  const selfRun = (base: number) => best !== 1 && best <= 5 && Math.hypot(BASES[base][0] - ball.x, BASES[base][1] - ball.z) < BB.selfTagDist;
+  const tThrow = (base: number) => {
+    const d = Math.hypot(BASES[base][0] - ball.x, BASES[base][1] - ball.z);
+    return selfRun(base) ? tf + 6 + (60 * d) / BB.fieldRun : tf + BB.transfer + (60 * d) / BB.throwV;
+  };
   if (tf < land) {
     // 空中で捕った：アウト（走者は進まない）。内野へ返球する
     play.kind = 'catch';
@@ -1532,6 +1541,7 @@ export function computePlay(id: number, h0: HitInit, bases: boolean[], runners: 
     play.throwTo = target.to;
   } else play.throwTo = k >= 1 ? Math.min(3, k) : 0;
   play.throwArrive = Math.round(tThrow(play.throwTo));
+  if (selfRun(play.throwTo)) play.selfTag = true;
   const baseName = ['1塁', '2塁', '3塁', 'ホーム'];
   if (k === 0) {
     play.bases = target === bat ? 0 : 1;

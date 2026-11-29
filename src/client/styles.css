@@ -7026,3 +7026,26 @@ table.rec td:first-child {
   letter-spacing: -1px;
   color: #ffd23f;
 }
+/* 野球：自動で投げるまでのカウントダウン */
+.bb-auto {
+  position: absolute;
+  right: calc(14px + var(--safe-r, 0px));
+  top: calc(70px + var(--safe-t, 0px));
+  display: none;
+  padding: 3px 14px;
+  border-radius: 999px;
+  background: rgba(16, 20, 40, 0.85);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.bb-auto.show {
+  display: block;
+}
+.bb-auto b {
+  font-size: 18px;
+  color: #ffd23f;
+  margin-right: 2px;
+}
+.bb-auto.hurry b {
+  color: #ff5a5a;
+}
