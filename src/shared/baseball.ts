@@ -147,6 +147,8 @@ export const BB = {
   bounce: 0.42,
   roll: 0.78,
   rollT: 55,
+  /** 転がる球が1フレームごとに遅くなる割合 */
+  rollDecay: 0.985,
   /** ミートの丸の半径（ミート3のとき）と、1段階ごとの差 */
   meetR: 0.15,
   perMeet: 0.02,
@@ -161,10 +163,24 @@ export const BB = {
   gravity: 9.8,
   drag: 0.035,
   /** フェンスまでの距離（両翼・センター） */
-  fenceLine: 76,
-  fenceCenter: 90,
+  fenceLine: 84,
+  fenceCenter: 100,
   /** ファウルになる角度（度） */
   foulDeg: 45,
+  /** 守備：走る速さ（m/秒）・打ってから動き出すまで（フレーム）・手が届く距離・空中で取れる高さ */
+  fieldRun: 6,
+  fieldReact: 22,
+  catchR: 0.8,
+  catchH: 2.0,
+  /** 送球の速さ（m/秒）と、捕ってから投げるまで（フレーム） */
+  throwV: 30,
+  transfer: 20,
+  /** 走者の速さ（m/秒）と、打ってから走り出すまで（フレーム）、次の塁を狙うときの余裕（フレーム） */
+  runV: 7.4,
+  runStart: 15,
+  safeMargin: 50,
+  /** 塁と塁の間（m） */
+  basePath: 20.03,
   /** 1イニングの打席の数（チームごと） */
   outsPerHalf: 3,
   /** 間の時間（フレーム） */
@@ -246,6 +262,8 @@ export class Baseball {
   /** この半イニングのアウトの数（表示用。アウトでは交代しない） */
   outs = 0;
   bases: [boolean, boolean, boolean] = [false, false, false];
+  /** 塁にいる人（slot。いなければ -1） */
+  runners: [number, number, number] = [-1, -1, -1];
   score: [number, number] = [0, 0];
   /** イニングごとの点（スコアボード用）：[チーム][イニング-1] */
   lines: [number[], number[]] = [[], []];
@@ -359,11 +377,17 @@ export class Baseball {
       // 走者が全員1つ進む（3塁の人はかえって1点）
       const b = this.bases;
       let runs = 0;
+      const rs = this.runners;
       for (let i = 2; i >= 0; i--) {
         if (!b[i]) continue;
         b[i] = false;
+        const who = rs[i];
+        rs[i] = -1;
         if (i === 2) runs++;
-        else b[i + 1] = true;
+        else {
+          b[i + 1] = true;
+          rs[i + 1] = who;
+        }
       }
       this.addRuns(runs);
     }
@@ -528,9 +552,10 @@ export class Baseball {
         else if (this.pitchT < this.pitchF + BB.remoteWait) this.pitchT++;
         break;
       case 'hit':
-        this.flyBall(true);
+        this.stepPlay(true);
         break;
       default:
+        if (this.phase === 'result' && this.play) this.playT++;
         if (this.timer > 1) this.timer--;
     }
   }
@@ -630,9 +655,10 @@ export class Baseball {
         if (--this.timer <= 0) this.afterCall();
         break;
       case 'hit':
-        this.flyBall();
+        this.stepPlay();
         break;
       case 'result':
+        if (this.play) this.playT++;
         if (--this.timer <= 0) this.nextBatter();
         break;
       case 'change':
@@ -737,6 +763,7 @@ export class Baseball {
     this.swingReq = -1;
     this.takeReq = -1;
     this.pitchNo++;
+    this.play = null;
     this.phase = 'pitch';
     this.windup = BB.windup;
     this.events.push({ k: 'windup' });
@@ -796,8 +823,8 @@ export class Baseball {
     // 低いボール球はゴロ、高いボール球はポップフライになりやすい
     const lowHigh = p.y < BB.zone.y1 ? -(BB.zone.y1 - p.y) * 45 : p.y > BB.zone.y2 ? (p.y - BB.zone.y2) * 60 : 0;
     const launch = clamp(16 - dy * 38 + lowHigh + (this.rng.next() - 0.5) * 8, -12, 62);
-    // タイミングが早いと引っ張り（左）、遅いと流し（右）
-    const spray = diff * 7 + (this.rng.next() - 0.5) * 10;
+    // タイミングが早いと引っ張り（右打ちなので左＝3塁側、x のプラス）、遅いと流し（右）
+    const spray = -diff * 7 + (this.rng.next() - 0.5) * 10;
     this.events.push({ k: 'contact', q });
     const la = (launch * Math.PI) / 180;
     const sa = (spray * Math.PI) / 180;
@@ -813,96 +840,61 @@ export class Baseball {
       launch,
       speed,
     };
+    this.beginPlay(this.hitBall);
+  }
+
+  /** 打球からプレーを決めて、打球の画面にする */
+  beginPlay(h: HitInit): void {
+    const h0: HitInit = { x: h.x, y: h.y, z: h.z, vx: h.vx, vy: h.vy, vz: h.vz, spray: h.spray, launch: h.launch };
+    this.play = computePlay(++this.playNo, h0, this.bases, this.runners, this.batter.slot, this.batSkill === 'dash');
+    this.playT = 0;
     this.phase = 'hit';
     this.timer = 0;
     this.landing = null;
   }
 
-  /** 打球を飛ばす。落ちたら（またはフェンスを越えたら）結果を決める */
-  private flyBall(mirror = false): void {
-    const b = this.hitBall;
-    const dt = 1 / 60;
-    const sp = Math.hypot(b.vx, b.vy, b.vz);
-    const k = Math.max(0, 1 - BB.drag * sp * dt * 0.1);
-    b.vx *= k;
-    b.vz *= k;
-    b.vy = b.vy * k - BB.gravity * dt;
-    b.x += b.vx * dt;
-    b.y += b.vy * dt;
-    b.z += b.vz * dt;
-    this.timer++;
-    const dist = Math.hypot(b.x, b.z);
-    const fence = this.fenceAt(b.spray);
-    const foul = Math.abs(b.spray) > BB.foulDeg || b.z < 0;
-    if (mirror) {
-      // 表示用：はねる・転がるだけ（結果はサーバーが決める）
-      if (b.y <= 0 && b.vy < 0) {
-        b.y = 0;
-        b.vy = Math.abs(b.vy) * BB.bounce;
-        b.vx *= BB.roll;
-        b.vz *= BB.roll;
-        if (b.vy < 1.2) b.vy = 0;
-      }
-      if (b.y <= 0 && b.vy === 0) {
-        b.vx *= 0.97;
-        b.vz *= 0.97;
-      }
-      return;
-    }
-    if (!this.landing && !foul && dist >= fence && b.y > 2.5) {
-      this.finishAtBat('homer');
-      return;
-    }
-    // 地面ではねる・転がる（ゴロらしく）
-    if (b.y <= 0 && b.vy < 0) {
-      b.y = 0;
-      if (!this.landing) {
-        // 最初に落ちたときに結果を決めておき、はねて転がるのを見せてから出す
-        b.landed = true;
-        this.landing = { left: BB.rollT, result: foul ? 'foul' : this.outcome(dist, b.launch, b.speed) };
-      }
-      b.vy = Math.abs(b.vy) * BB.bounce;
-      b.vx *= BB.roll;
-      b.vz *= BB.roll;
-      if (b.vy < 1.2) b.vy = 0;
-    }
-    if (b.y <= 0 && b.vy === 0) {
-      // 転がる：だんだん止まる
-      b.vx *= 0.97;
-      b.vz *= 0.97;
-    }
-    if (this.landing && --this.landing.left <= 0) {
-      const r = this.landing.result;
-      this.landing = null;
-      if (r === 'foul') this.setCall('foul');
-      else this.finishAtBat(r);
-      return;
-    }
-    if (this.timer > 420) {
-      this.landing = null;
-      this.finishAtBat(foul ? 'flyout' : this.outcome(dist, b.launch, b.speed));
-    }
+  /** 打ったあとのプレー（守備・送球・走塁）と、その経過フレーム */
+  play: BBPlay | null = null;
+  playT = 0;
+  private playNo = 0;
+  /** 打球の通り道（play から計算し直せるので送らない） */
+  private pathCache: { id: number; p: number[] } | null = null;
+  /** 今のプレーの打球の通り道 */
+  get path(): number[] {
+    const pl = this.play;
+    if (!pl) return [];
+    if (!this.pathCache || this.pathCache.id !== pl.id) this.pathCache = { id: pl.id, p: ballPath(pl.h0).p };
+    return this.pathCache.p;
+  }
+  /** 打球の、プレーが始まってから t フレーム後の位置 */
+  playBall(t: number): Vec {
+    const p = this.path;
+    const n = p.length / 3;
+    const i = Math.min(n - 1, Math.max(0, Math.round(t))) * 3;
+    return { x: p[i] ?? 0, y: p[i + 1] ?? 0, z: p[i + 2] ?? 0 };
+  }
+
+  /** 打球を飛ばし、守備・走塁を進める。決まったフレームで結果を出す（mirror = 端末の表示用。結果は出さない） */
+  private stepPlay(mirror = false): void {
+    const pl = this.play;
+    if (!pl) return;
+    this.playT++;
+    const t = this.playT;
+    // 捕るまでは打球の通り道、捕ったあとは守備の手の中（カメラと表示用）
+    const held = (pl.kind === 'catch' || pl.kind === 'field') && t >= pl.tf;
+    const b = held ? { x: pl.fx, y: 1.1, z: pl.fz } : this.playBall(t);
+    this.hitBall.x = b.x;
+    this.hitBall.y = b.y;
+    this.hitBall.z = b.z;
+    this.hitBall.landed = t >= pl.tf;
+    if (mirror || t < pl.end) return;
+    if (pl.result === 'foul') this.setCall('foul');
+    else this.finishAtBat(pl.result);
   }
 
   /** フェンスまでの距離（打球の向きで変わる） */
   fenceAt(spray: number): number {
-    const t = Math.min(1, Math.abs(spray) / BB.foulDeg);
-    return BB.fenceCenter + (BB.fenceLine - BB.fenceCenter) * t;
-  }
-
-  /** 落ちた場所・角度・速さから、ヒットかアウトか（守備は自動） */
-  private outcome(dist: number, launch: number, speed: number): BBResult {
-    const r = this.rng.next();
-    if (launch < 8) {
-      // ゴロ：速い当たりほど抜ける
-      const p = this.batSkill === 'dash' ? 0.9 : clamp((speed - 22) / 22, 0.08, 0.55);
-      return r < p ? 'single' : 'groundout';
-    }
-    const liner = launch < 24;
-    if (dist < 32) return liner ? 'lineout' : 'flyout';
-    if (dist < 58) return r < (liner ? 0.62 : 0.3) ? 'single' : liner ? 'lineout' : 'flyout';
-    if (dist < 75) return r < (liner ? 0.6 : 0.42) ? (this.rng.next() < 0.35 ? 'double' : 'single') : 'flyout';
-    return r < 0.62 ? (this.rng.next() < 0.25 ? 'triple' : 'double') : 'flyout';
+    return fenceDist(spray);
   }
 
   private setCall(c: BBCall): void {
@@ -931,17 +923,27 @@ export class Baseball {
     const team = this.half;
     let runs = 0;
     const b = this.bases;
+    const rs = this.runners;
+    const me = this.batter.slot;
     const adv = (n: number) => {
       // 走っている人を n 塁ずつ進め、打った人も n 塁へ。ヒットでは2塁の人がかえり、ツーベースでは1塁の人もかえる（ふつうの野球と同じくらい）
       for (let i = 2; i >= 0; i--) {
         if (!b[i]) continue;
         b[i] = false;
+        const who = rs[i];
+        rs[i] = -1;
         const go = n === 1 && i === 1 ? 2 : n === 2 && i === 0 ? 3 : n;
         if (i + go >= 3) runs++;
-        else b[i + go] = true;
+        else {
+          b[i + go] = true;
+          rs[i + go] = who;
+        }
       }
       if (n >= 4) runs++;
-      else b[n - 1] = true;
+      else {
+        b[n - 1] = true;
+        rs[n - 1] = me;
+      }
     };
     if (r === 'single') adv(1);
     else if (r === 'double') adv(2);
@@ -953,10 +955,13 @@ export class Baseball {
         if (b[1]) {
           if (b[2]) runs++;
           b[2] = true;
+          rs[2] = rs[1];
         }
         b[1] = true;
+        rs[1] = rs[0];
       }
       b[0] = true;
+      rs[0] = me;
     } else this.outs++;
     this.addRuns(runs);
     this.lastResult = r;
@@ -985,6 +990,7 @@ export class Baseball {
     this.pa = 0;
     this.outs = 0;
     this.bases = [false, false, false];
+    this.runners = [-1, -1, -1];
     if (this.half === 0) {
       // 最終回の表が終わって、後攻のチームが勝っていれば裏はしない
       if (last && this.score[1] > this.score[0]) return this.endGame();
@@ -1160,8 +1166,251 @@ function clamp(v: number, a: number, b: number): number {
   return Math.max(a, Math.min(b, v));
 }
 
+/** 塁の位置（x, z）：1塁・2塁・3塁・ホーム。バッター視点で画面の右が x のマイナス側なので、1塁はマイナス側 */
+export const BASES: [number, number][] = [
+  [-14.16, 14.16],
+  [0, 28.32],
+  [14.16, 14.16],
+  [0, 0],
+];
+/** 守備位置（ピッチャー・キャッチャー・1塁・2塁・ショート・3塁・レフト・センター・ライト） */
+export const FIELD_POS: { id: string; name: string; x: number; z: number }[] = [
+  { id: 'P', name: 'ピッチャー', x: 0, z: 18 },
+  { id: 'C', name: 'キャッチャー', x: 0, z: -1.3 },
+  { id: '1B', name: 'ファースト', x: -12, z: 18.5 },
+  { id: '2B', name: 'セカンド', x: -6.5, z: 27.5 },
+  { id: 'SS', name: 'ショート', x: 6.5, z: 27.5 },
+  { id: '3B', name: 'サード', x: 12, z: 18.5 },
+  { id: 'LF', name: 'レフト', x: 25.8, z: 56 },
+  { id: 'CF', name: 'センター', x: 0, z: 67 },
+  { id: 'RF', name: 'ライト', x: -25.8, z: 56 },
+];
+
+/** 打球の最初の状態 */
+export interface HitInit {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  spray: number;
+  launch: number;
+}
+/** 打ったあとのプレー（守備・送球・走塁）。打った瞬間に決まり、時間（フレーム）で進む */
+export interface BBPlay {
+  id: number;
+  h0: HitInit;
+  /** catch = 空中で捕った、field = 転がった球を捕った、homer・foul = 守備なし */
+  kind: 'catch' | 'field' | 'homer' | 'foul';
+  /** 捕った守備（FIELD_POS の番号）・捕ったフレーム・場所 */
+  f: number;
+  tf: number;
+  fx: number;
+  fz: number;
+  /** 送球：投げる先の塁（0〜3、-1 = 投げない）・投げるフレーム・届くフレーム */
+  throwTo: number;
+  throwAt: number;
+  throwArrive: number;
+  /** 打った人が進んだ塁（0 = アウト、4 = ホームまで） */
+  bases: number;
+  /** 結果が出るフレーム */
+  end: number;
+  result: BBResult | 'foul';
+  /** 走者（打った人は from = -1）：どの塁からどの塁まで走るか（3 = ホーム）、out = 途中でアウト */
+  runners: { slot: number; from: number; to: number; out?: boolean }[];
+}
+
+/** フェンスまでの距離（打球の向きで変わる） */
+export function fenceDist(spray: number): number {
+  const t = Math.min(1, Math.abs(spray) / BB.foulDeg);
+  return BB.fenceCenter + (BB.fenceLine - BB.fenceCenter) * t;
+}
+
+/**
+ * 打球の通り道（1フレームごとの x, y, z を順に並べたもの）。空気抵抗・はね返り・転がり・フェンスに当たってはね返るまで。
+ * サーバーと端末で同じ計算をするので、同じ打球なら同じ道になる。land = 最初に地面に落ちたフレーム、homer = フェンスを越えたフレーム
+ */
+export function ballPath(h: HitInit, frames = 600): { p: number[]; land: number; homer: number } {
+  const p: number[] = [h.x, h.y, h.z];
+  let x = h.x;
+  let y = h.y;
+  let z = h.z;
+  let vx = h.vx;
+  let vy = h.vy;
+  let vz = h.vz;
+  let land = -1;
+  let homer = -1;
+  const dt = 1 / 60;
+  const fence = fenceDist(h.spray);
+  const foul = Math.abs(h.spray) > BB.foulDeg;
+  for (let t = 1; t <= frames; t++) {
+    const sp = Math.hypot(vx, vy, vz);
+    const k = Math.max(0, 1 - BB.drag * sp * dt * 0.1);
+    vx *= k;
+    vz *= k;
+    // 転がっている間は重力で沈まない（はね直しにしない）
+    if (!(y <= 0 && vy === 0)) vy = vy * k - BB.gravity * dt;
+    x += vx * dt;
+    y += vy * dt;
+    z += vz * dt;
+    const dist = Math.hypot(x, z);
+    if (land < 0 && homer < 0 && !foul && z > 0 && dist >= fence && y > 2.5) homer = t;
+    // フェンスに当たったら、はね返る（越えていない球）
+    if (homer < 0 && !foul && dist >= fence && y <= 2.5) {
+      const nx = x / dist;
+      const nz = z / dist;
+      const vn = vx * nx + vz * nz;
+      if (vn > 0) {
+        vx -= 1.3 * vn * nx;
+        vz -= 1.3 * vn * nz;
+      }
+      x = nx * (fence - 0.05);
+      z = nz * (fence - 0.05);
+    }
+    if (y <= 0 && vy < 0) {
+      y = 0;
+      if (land < 0) land = t;
+      vy = Math.abs(vy) * BB.bounce;
+      vx *= BB.roll;
+      vz *= BB.roll;
+      if (vy < 1.2) vy = 0;
+    }
+    if (y <= 0 && vy === 0) {
+      // 芝の上を転がる：少しずつ遅くなる
+      vx *= BB.rollDecay;
+      vz *= BB.rollDecay;
+    }
+    p.push(x, y, z);
+  }
+  return { p, land: land < 0 ? frames : land, homer };
+}
+
+/**
+ * 打球から、守備（だれがいつどこで捕るか）・送球・走塁・結果を決める。
+ * bases・runners = 打つ前の塁の状態、batterSlot = 打った人、dash = 「快足」（走るのが速い）
+ */
+export function computePlay(id: number, h0: HitInit, bases: boolean[], runners: number[], batterSlot: number, dash: boolean): BBPlay {
+  const { p, land, homer } = ballPath(h0);
+  const n = p.length / 3;
+  const at = (t: number) => {
+    const i = Math.min(n - 1, Math.max(0, t)) * 3;
+    return { x: p[i], y: p[i + 1], z: p[i + 2] };
+  };
+  const play: BBPlay = { id, h0, kind: 'homer', f: -1, tf: 0, fx: 0, fz: 0, throwTo: -1, throwAt: 0, throwArrive: 0, bases: 0, end: 0, result: 'single', runners: [] };
+  const foul = Math.abs(h0.spray) > BB.foulDeg || h0.vz <= 0;
+  const runV = BB.runV * (dash ? 1.25 : 1);
+  const tRun = (k: number) => BB.runStart + (60 * BB.basePath * k) / runV;
+  // 塁にいる人が n 塁進むとき（ヒットでは2塁の人がかえり、ツーベースでは1塁の人もかえる）
+  const moveRunners = (k: number) => {
+    for (let i = 2; i >= 0; i--) {
+      if (!bases[i]) continue;
+      const go = k === 1 && i === 1 ? 2 : k === 2 && i === 0 ? 3 : k;
+      play.runners.push({ slot: runners[i] ?? -1, from: i, to: Math.min(3, i + go) });
+    }
+  };
+  if (foul) {
+    play.kind = 'foul';
+    play.result = 'foul';
+    play.end = Math.min(land, 150) + 25;
+    return play;
+  }
+  if (homer >= 0) {
+    play.kind = 'homer';
+    play.result = 'homer';
+    play.bases = 4;
+    play.end = homer;
+    moveRunners(4);
+    play.runners.push({ slot: batterSlot, from: -1, to: 3 });
+    return play;
+  }
+  // いちばん早く球に届く守備（キャッチャーは守らない）。空中の球は低くなってから、転がる球は低い所で捕る
+  let best = -1;
+  let tf = -1;
+  for (let t = 1; t < n && best < 0; t++) {
+    const b = at(t);
+    const air = t < land;
+    if (air ? b.y > BB.catchH : b.y > 1.2) continue;
+    // 球の速さ（m/秒）：ゆっくり転がる球なら、内野も追いかけて捕る
+    const b0 = at(t - 1);
+    const bv = Math.hypot(b.x - b0.x, b.z - b0.z) * 60;
+    for (let f = 0; f < FIELD_POS.length; f++) {
+      if (f === 1) continue;
+      const fp = FIELD_POS[f];
+      // 内野（ピッチャーも）は、自分より後ろに抜けた球は追わない（外野にまかせる）。届く範囲にも限りがある（ピッチャーは投げたあとなので狭い）
+      const infield = f <= 5;
+      if (infield && Math.hypot(b.x, b.z) > Math.hypot(fp.x, fp.z) + 2.5 && bv > 6) continue;
+      const react = f === 0 ? BB.fieldReact + 10 : BB.fieldReact;
+      // 速い打球は届く範囲に限りがある（止まりかけの球なら、だれでも走っていける）
+      const cap = bv > 3 ? (f === 0 ? 2.2 : infield ? 6 : 99) : 99;
+      const reach = Math.min(cap, (BB.fieldRun * Math.max(0, t - react)) / 60 + BB.catchR);
+      if (Math.hypot(b.x - fp.x, b.z - fp.z) <= reach) {
+        best = f;
+        tf = t;
+        break;
+      }
+    }
+  }
+  if (best < 0) {
+    // 止まった球をいちばん近い守備が拾う
+    const b = at(n - 1);
+    best = 2;
+    let d = Infinity;
+    for (let f = 0; f < FIELD_POS.length; f++) {
+      if (f === 1) continue;
+      const dd = Math.hypot(b.x - FIELD_POS[f].x, b.z - FIELD_POS[f].z);
+      if (dd < d) {
+        d = dd;
+        best = f;
+      }
+    }
+    tf = Math.round(BB.fieldReact + (60 * d) / BB.fieldRun);
+  }
+  const ball = at(tf);
+  play.f = best;
+  play.tf = tf;
+  play.fx = ball.x;
+  play.fz = ball.z;
+  const tThrow = (base: number) => tf + BB.transfer + (60 * Math.hypot(BASES[base][0] - ball.x, BASES[base][1] - ball.z)) / BB.throwV;
+  if (tf < land) {
+    // 空中で捕った：アウト（走者は進まない）。内野へ返球する
+    play.kind = 'catch';
+    play.result = h0.launch >= 24 ? 'flyout' : 'lineout';
+    play.bases = 0;
+    play.throwTo = 1;
+    play.throwAt = tf + BB.transfer;
+    play.throwArrive = Math.round(tThrow(1));
+    play.end = tf + 40;
+    play.runners.push({ slot: batterSlot, from: -1, to: 0, out: true });
+    return play;
+  }
+  play.kind = 'field';
+  play.throwAt = tf + BB.transfer;
+  // 1塁へ投げて、走る人より先に届けばアウト
+  if (tThrow(0) < tRun(1)) {
+    play.result = 'groundout';
+    play.bases = 0;
+    play.throwTo = 0;
+    play.throwArrive = Math.round(tThrow(0));
+    play.end = play.throwArrive + 25;
+    play.runners.push({ slot: batterSlot, from: -1, to: 0, out: true });
+    return play;
+  }
+  // ヒット：送球より先に着けそうなら、次の塁をねらう
+  let k = 1;
+  while (k < 4 && tRun(k + 1) + BB.safeMargin < tThrow(Math.min(3, k))) k++;
+  play.bases = k;
+  play.result = k === 1 ? 'single' : k === 2 ? 'double' : k === 3 ? 'triple' : 'homer';
+  play.throwTo = Math.min(3, k);
+  play.throwArrive = Math.round(tThrow(play.throwTo));
+  play.end = Math.round(tRun(k)) + 20;
+  moveRunners(k);
+  play.runners.push({ slot: batterSlot, from: -1, to: Math.min(3, k - 1) });
+  return play;
+}
+
 /** 端末に送らないもの（設定・乱数・サーバーだけで使うもの） */
-const SNAP_SKIP = new Set(['setup', 'rng', 'events', 'prevButtons', 'whiffs', 'remote', 'swingReq', 'throwReq', 'takeReq', 'landing', 'resolved']);
+const SNAP_SKIP = new Set(['setup', 'rng', 'events', 'prevButtons', 'whiffs', 'remote', 'swingReq', 'throwReq', 'takeReq', 'landing', 'resolved', 'pathCache']);
 
 /** 結果の名前 */
 export const BB_RESULT_NAMES: Record<BBResult, string> = {

@@ -1,5 +1,5 @@
 // 野球（CPUと1対1）の計算が意図どおりに動くかを確かめる
-import { Baseball, BBCpu, BB, zoneOut, bbRep, pitchShift, bbStats, type BBSetup, type PitchKind } from '../src/shared/baseball';
+import { Baseball, BBCpu, BB, zoneOut, bbRep, pitchShift, bbStats, ballPath, computePlay, FIELD_POS, type HitInit, type BBSetup, type PitchKind } from '../src/shared/baseball';
 import { BTN_A, type InputState } from '../src/shared/types';
 
 let fail = 0;
@@ -143,23 +143,41 @@ const pitchAt = (x: number, y: number) => (g: Baseball) => {
   until(g, () => g.phase !== 'result');
   check('最終回の裏に勝ち越したら、サヨナラで終わる', g.finished && g.winner === 1);
 }
-// ---- ゴロは地面ではねて転がる（落ちてからしばらくして結果が出る）
+// ---- 打球と守備：ゴロははねる。守備が捕ってアウト・抜ければヒット・フェンスを越えればホームラン
 {
-  const g = new Baseball(setup());
-  g.phase = 'hit';
-  g.hitBall = { x: 0, y: 0.6, z: 3, vx: 0, vy: -4, vz: 22, landed: false, spray: 0, launch: -5, speed: 25 };
+  const hit = (speed: number, launch: number, spray: number): HitInit => {
+    const la = (launch * Math.PI) / 180;
+    const sa = (spray * Math.PI) / 180;
+    return { x: 0, y: 0.8, z: 0.3, vx: Math.cos(la) * Math.sin(sa) * speed, vy: Math.sin(la) * speed, vz: Math.cos(la) * Math.cos(sa) * speed, spray, launch };
+  };
+  const path = ballPath(hit(25, -5, 0));
   let bounced = false;
-  let maxAfter = 0;
-  let landedAt = -1;
-  for (let i = 0; i < 200 && g.phase === 'hit'; i++) {
-    g.step(new Map());
-    if (g.hitBall.landed && landedAt < 0) landedAt = i;
-    if (landedAt >= 0 && g.hitBall.y > 0.05) bounced = true;
-    if (landedAt >= 0) maxAfter = Math.max(maxAfter, g.hitBall.y);
-  }
-  const rolled = Math.hypot(g.hitBall.x, g.hitBall.z);
-  check('ゴロ：地面に落ちたあと、はねる', bounced, `はねた高さ ${maxAfter.toFixed(2)}m`);
-  check('ゴロ：はねて転がってから結果が出る', (g.phase as string) === 'result' && rolled > 10, `転がった距離 ${rolled.toFixed(1)}m`);
+  for (let t = path.land + 1; t < path.land + 60; t++) if (path.p[t * 3 + 1] > 0.05) bounced = true;
+  check('ゴロ：地面に落ちたあと、はねる', bounced);
+  const none = [false, false, false];
+  const nob = [-1, -1, -1];
+  // ショート正面のゆるいゴロ → 捕って1塁へ投げてアウト
+  const g1 = computePlay(1, hit(28, -4, 14), none, nob, 0, false);
+  check('守備：ショートへのゴロは1塁に投げてアウト', g1.result === 'groundout' && FIELD_POS[g1.f].id === 'SS' && g1.throwTo === 0, `${g1.result} ${FIELD_POS[g1.f]?.id}`);
+  // センターへの高いフライ → 空中で捕ってアウト
+  const g2 = computePlay(2, hit(34, 40, 0), none, nob, 0, false);
+  check('守備：センターへのフライは捕ってアウト', g2.kind === 'catch' && g2.result === 'flyout' && ['CF', '2B', 'SS'].includes(FIELD_POS[g2.f].id), `${g2.result} ${FIELD_POS[g2.f]?.id}`);
+  // 三遊間を抜ける強いゴロ → ヒット
+  const g3 = computePlay(3, hit(40, 2, 23), none, nob, 0, false);
+  check('守備：三遊間を抜ける強い当たりはヒット', g3.bases >= 1 && g3.kind === 'field', `${g3.result} ${FIELD_POS[g3.f]?.id} ${g3.tf}f`);
+  // 大きな当たり → ホームラン
+  const g4 = computePlay(4, hit(48, 30, -10), none, nob, 0, false);
+  check('打球：フェンスを越えればホームラン', g4.result === 'homer', g4.result);
+  // 走者：ヒットで1塁の人は進み、打った人は1塁へ（だれが塁にいるかも覚える）
+  const g = new Baseball(setup());
+  until(g, () => g.phase === 'aim');
+  g.bases = [true, false, false];
+  g.runners = [1, -1, -1];
+  const bat = g.batter.slot;
+  g.beginPlay(hit(42, 6, 27));
+  const pl = g.play!;
+  until(g, () => g.phase !== 'hit');
+  check('走塁：ヒットで走者が進み、打った人が塁に出る（だれがどこにいるか）', pl.bases >= 1 && g.runners[pl.bases - 1] === bat && pl.runners.some((r) => r.from === 0), `${pl.result} 塁 ${g.runners.join(',')}`);
 }
 // ---- ミートの丸：小さく倒すとゆっくり、大きく倒すと速く、なめらかに動く
 {

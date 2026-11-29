@@ -2,9 +2,9 @@
 // 計算は shared/baseball.ts。ここは見た目と、操作を計算に渡すだけ。
 
 import * as THREE from 'three';
-import { getCharacter, TEAM_COLORS } from '../shared/characters';
+import { CHARACTERS, getCharacter, TEAM_COLORS } from '../shared/characters';
 import { getCostume } from '../shared/costumes';
-import { Baseball, BAT_SKILLS, BB, BBCpu, BB_RESULT_NAMES, bbRep, bbStats, pitchKmh, pitchShift, PITCH_KINDS, PITCH_NAMES, PITCH_SKILLS, type BBPlayer, type BBSetup, type PitchKind } from '../shared/baseball';
+import { Baseball, BASES, BAT_SKILLS, BB, FIELD_POS, type BBPlay, BBCpu, BB_RESULT_NAMES, bbRep, bbStats, pitchKmh, pitchShift, PITCH_KINDS, PITCH_NAMES, PITCH_SKILLS, type BBPlayer, type BBSetup, type PitchKind } from '../shared/baseball';
 import { BTN_A, BTN_B } from '../shared/types';
 import type { InputState, ViewFighter } from '../shared/types';
 import { FighterModel } from './fighterModel';
@@ -43,6 +43,8 @@ export class BaseballScreen {
   private hooks: BBHooks;
   private ui: HTMLElement;
   private models = new Map<number, { model: FighterModel; charId: string }>();
+  /** 守備（キャッチャー・内野・外野）と走者のキャラ。key = 'f<守備番号>' / 'r<slot>' */
+  private extras = new Map<string, { model: FighterModel; charId: string; team: number }>();
   private ball: THREE.Mesh;
   private ballShadow: THREE.Mesh;
   private cursorRing: THREE.Mesh;
@@ -623,6 +625,146 @@ export class BaseballScreen {
     this.msgT = 1.4;
   }
 
+  /** 守備位置につくキャラ：守るチームのピッチャー以外の人から順に、足りなければ試合に出ていないキャラ */
+  private fieldChars(): { charId: string; costume?: string; team: number }[] {
+    const g = this.game;
+    const team = 1 - g.half;
+    const mates = g.teamPlayers(team).filter((p) => p.slot !== g.pitcher.slot);
+    const used = new Set(g.setup.players.map((p) => p.charId));
+    const pool = CHARACTERS.map((c) => c.id).filter((id) => !used.has(id));
+    const all = pool.length ? pool : CHARACTERS.map((c) => c.id);
+    // 守備番号の順：ショート・センター・セカンド・サード・ファースト・レフト・ライト・キャッチャー
+    const order = [4, 7, 3, 5, 2, 6, 8, 1];
+    const out: { charId: string; costume?: string; team: number }[] = [];
+    let k = (g.setup.seed >>> 0) % all.length;
+    order.forEach((pos, i) => {
+      const m = mates[i];
+      out[pos] = m ? { charId: m.charId, costume: m.costume, team } : { charId: all[k++ % all.length], team };
+    });
+    return out;
+  }
+
+  /** 守備・走者のキャラ（なければ作る。キャラが変わったら作り直す） */
+  private extra(key: string, charId: string, costume: string | undefined, team: number): FighterModel {
+    const cur = this.extras.get(key);
+    if (cur && cur.charId === charId && cur.team === team) return cur.model;
+    if (cur) {
+      this.scene.remove(cur.model.root);
+      cur.model.dispose();
+    }
+    const model = new FighterModel(getCharacter(charId), getCostume(costume, charId), TEAM_COLORS[team % 2]);
+    model.showMarker = false;
+    this.scene.add(model.root);
+    this.extras.set(key, { model, charId, team });
+    return model;
+  }
+
+  /** キャラを置いて動かす（走る・投げる・構える） */
+  private place(model: FighterModel, charId: string, x: number, z: number, turn: number, state: 'idle' | 'run', move: ViewFighter['move'], frame: number, dt: number): void {
+    model.previewTurn = turn;
+    const v: ViewFighter = {
+      slot: 0, x: 0, y: 0, facing: 1, state: move ? 'attack' : state, stateTime: Math.floor(this.time * 60), move, moveFrame: frame,
+      damage: 0, stocks: 1, invuln: false, shield: 1, charge: 0, kos: 0, falls: 0, out: false, poison: false, fx: 0,
+    };
+    model.update(v, getCharacter(charId), this.time, dt);
+    model.root.visible = true;
+    model.root.position.set(x, 0, z);
+  }
+
+  /** プレー中の守備の位置（打球へ走る・塁に入る）。t = プレーが始まってからのフレーム */
+  private fielderAt(pl: BBPlay | null, i: number, t: number): { x: number; z: number; run: boolean } {
+    const home = FIELD_POS[i];
+    if (!pl || pl.kind === 'homer' || pl.kind === 'foul') return { x: home.x, z: home.z, run: false };
+    const toward = (tx: number, tz: number, t0: number, t1: number) => {
+      const k = t1 <= t0 ? 1 : Math.max(0, Math.min(1, (t - t0) / (t1 - t0)));
+      return { x: home.x + (tx - home.x) * k, z: home.z + (tz - home.z) * k, run: k > 0 && k < 1 };
+    };
+    if (i === pl.f) return toward(pl.fx, pl.fz, i === 0 ? BB.fieldReact + 10 : BB.fieldReact, pl.tf);
+    // 送球を受ける人が塁に入る：1塁＝ファースト（捕ったのがファーストならピッチャー）、2塁＝ショートかセカンド、3塁＝サード、ホーム＝キャッチャー
+    const b = pl.throwTo;
+    if (b >= 0) {
+      const cover = b === 0 ? (pl.f === 2 ? 0 : 2) : b === 1 ? (pl.f === 4 ? 3 : 4) : b === 2 ? (pl.f === 5 ? 4 : 5) : 1;
+      if (i === cover) return toward(BASES[b][0] + (b === 0 ? 0.6 : 0), BASES[b][1] - 0.6, BB.fieldReact, Math.min(pl.throwArrive, pl.tf + 30));
+    }
+    return { x: home.x, z: home.z, run: false };
+  }
+
+  /** プレー中のボールの位置：捕るまでは打球、そのあとは手の中から塁へ送球 */
+  private playBallPos(pl: BBPlay, t: number): { x: number; y: number; z: number } {
+    const g = this.game;
+    if ((pl.kind !== 'catch' && pl.kind !== 'field') || t < pl.tf) return g.playBall(t);
+    if (pl.throwTo < 0 || t < pl.throwAt) return { x: pl.fx, y: 1.1, z: pl.fz };
+    const to = BASES[pl.throwTo];
+    const k = Math.min(1, (t - pl.throwAt) / Math.max(1, pl.throwArrive - pl.throwAt));
+    const d = Math.hypot(to[0] - pl.fx, to[1] - pl.fz);
+    return { x: pl.fx + (to[0] - pl.fx) * k, y: 1.1 + Math.sin(k * Math.PI) * Math.min(6, d * 0.08), z: pl.fz + (to[1] - pl.fz) * k };
+  }
+
+  /** 走者の位置：from（-1 = ホーム）から to（3 = ホーム）まで塁をまわる */
+  private runnerAt(from: number, to: number, t: number): { x: number; z: number; turn: number; run: boolean; done: boolean } {
+    const pts: [number, number][] = [[0, 0], BASES[0], BASES[1], BASES[2], [0, 0]];
+    const a = from + 1;
+    const b = to + 1;
+    let d = (BB.runV * Math.max(0, t - BB.runStart)) / 60;
+    for (let i = a; i < b; i++) {
+      const [x0, z0] = pts[i];
+      const [x1, z1] = pts[i + 1];
+      const seg = Math.hypot(x1 - x0, z1 - z0);
+      const turn = Math.atan2(x1 - x0, z1 - z0);
+      if (d <= seg) return { x: x0 + ((x1 - x0) * d) / seg, z: z0 + ((z1 - z0) * d) / seg, turn, run: t > BB.runStart, done: false };
+      d -= seg;
+    }
+    const [x, z] = pts[b];
+    return { x, z, turn: 0, run: false, done: true };
+  }
+
+  /** 守備（ピッチャー以外の8人）と走者を置く。pose = ピッチャー・バッターを置く関数 */
+  private updateFieldAndRunners(pl: BBPlay | null, t: number, dt: number, pose: (slot: number, x: number, z: number, turn: number, move: ViewFighter['move'], frame: number) => void): void {
+    const g = this.game;
+    const chars = this.fieldChars();
+    const team = 1 - g.half;
+    const ball = pl ? this.playBallPos(pl, t) : null;
+    // キャッチャーは打球を追う画面だけ（バッター視点ではカメラの前、ピッチャー視点ではストライクゾーンに重なるため）
+    for (let i = 1; i < FIELD_POS.length; i++) {
+      if (i === 1 && !pl) continue;
+      const c = chars[i];
+      const m = this.extra(`f${i}`, c.charId, c.costume, team);
+      const at = this.fielderAt(pl, i, t);
+      // ボールの方を向く（プレー中）。ふだんはホームの方
+      const turn = ball ? Math.atan2(ball.x - at.x, ball.z - at.z) : Math.atan2(-at.x, -at.z);
+      const throwing = pl && i === pl.f && pl.throwTo >= 0 && t >= pl.throwAt && t < pl.throwAt + 18;
+      this.place(m, c.charId, at.x, at.z, turn, at.run ? 'run' : 'idle', throwing ? 'jab' : null, throwing ? Math.floor(t - pl!.throwAt) : 0, dt);
+    }
+    // ピッチャーが打球を捕りに行く
+    if (pl && pl.f === 0) {
+      const at = this.fielderAt(pl, 0, t);
+      pose(g.pitcher.slot, at.x, at.z, ball ? Math.atan2(ball.x - at.x, ball.z - at.z) : Math.PI, null, 0);
+    }
+    // 走者：プレー中は走る。それ以外は塁に立つ
+    const bat = g.teamPlayers(g.half);
+    const who = (slot: number) => g.setup.players.find((p) => p.slot === slot) ?? bat[0];
+    if (pl) {
+      // 打った人はバッターボックスを出て走る
+      if (t > BB.runStart) this.models.get(g.batter.slot)!.model.root.visible = false;
+      for (const r of pl.runners) {
+        const p = who(r.slot);
+        if (!p) continue;
+        const at = this.runnerAt(r.from, r.to, t);
+        // アウトになった人・ホームにかえった人は、少しして消える
+        if (at.done && (r.out || r.to === 3) && t > pl.end + 30) continue;
+        this.place(this.extra(`r${r.from}`, p.charId, p.costume, p.team), p.charId, at.x - (at.done ? 0.8 : 0), at.z, at.turn, at.run ? 'run' : 'idle', null, 0, dt);
+      }
+      return;
+    }
+    for (let i = 0; i < 3; i++) {
+      if (!g.bases[i]) continue;
+      const p = who(g.runners[i]);
+      if (!p) continue;
+      const [bx, bz] = BASES[i];
+      this.place(this.extra(`r${i}`, p.charId, p.costume, p.team), p.charId, bx - Math.sign(bx || 1) * 0.9, bz - 0.4, Math.atan2(-bx, -bz), 'idle', null, 0, dt);
+    }
+  }
+
   private updateScene(dt: number): void {
     const g = this.game;
     // 選手の位置と動き
@@ -658,8 +800,12 @@ export class BaseballScreen {
     }
     if (this.swingT > 30) this.swingT = -1;
     if (this.pitchAnimT > 24) this.pitchAnimT = -1;
+    // 守備と走者
+    for (const e of this.extras.values()) e.model.root.visible = false;
+    const pl = g.play && (g.phase === 'hit' || g.phase === 'result') ? g.play : null;
+    if (!g.finished || g.phase === 'end') this.updateFieldAndRunners(pl, g.playT, dt, pose);
     // ボール
-    const bp = g.ballPos;
+    const bp = pl ? this.playBallPos(pl, g.playT) : g.ballPos;
     const showBall = g.phase === 'pitch' || g.phase === 'call' || g.phase === 'hit' || (g.phase === 'result' && !!g.hitBall.speed && g.lastResult !== 'walk' && g.lastResult !== 'hbp' && g.lastResult !== 'strikeout');
     this.ball.visible = showBall && !g.ballHidden;
     this.ballShadow.visible = showBall && !g.ballHidden;
@@ -944,6 +1090,11 @@ export class BaseballScreen {
       m.model.dispose();
     }
     this.models.clear();
+    for (const e of this.extras.values()) {
+      this.scene.remove(e.model.root);
+      e.model.dispose();
+    }
+    this.extras.clear();
     for (const d of this.disposables) d.dispose();
     this.disposables = [];
     this.ui.remove();
