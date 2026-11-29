@@ -531,6 +531,8 @@ export class FighterModel {
   /** 野球の道具（ユニフォームのときだけ）：打つ・走る間のヘルメット、守る間のグラブ。ヘルメットの間はキャラの帽子を隠す */
   private gearOpt: { num: number; team: number; thr: 'L' | 'R' } | null = null;
   private hatGroup: THREE.Group | null = null;
+  /** 帽子の部品（形から見分けにくいものは、作るときにここへ入れる。ヘルメットの間は隠す） */
+  private capParts: THREE.Object3D[] = [];
   private helmet: THREE.Group | null = null;
   private glove: THREE.Group | null = null;
   /** 登場演出の大きさ（0 で見えない、1 でふつう。UR の登場で 0 からはずんで出てくる） */
@@ -912,6 +914,7 @@ export class FighterModel {
       box.copy(m.geometry.boundingBox!).applyMatrix4(m.matrixWorld).applyMatrix4(inv);
       if (box.min.y > 0.35 && !this.browMeshes.some((b) => b.mesh === m) && !(this.sweat && isAncestor(this.sweat, m))) top.push(m);
     });
+    for (const m of this.capParts) if (!top.includes(m as THREE.Mesh)) top.push(m as THREE.Mesh);
     this.head.add(hat);
     // 親がすでに移す物に入っているときは、親ごと移る
     for (const m of top) if (!top.some((q) => q !== m && isAncestor(q, m))) hat.attach(m);
@@ -1061,8 +1064,10 @@ export class FighterModel {
       // データ泥棒：ニット帽・マスク・USBメモリ
       this.brows(-0.3, c.hair);
       const beanie = this.toon(c.sub);
-      this.part(h, new THREE.SphereGeometry(0.33, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.5), beanie, [0, 0.33, 0], { scale: [1, 1.05, 1] });
-      this.part(h, new THREE.TorusGeometry(0.31, 0.045, 8, 26), this.toon(c.main), [0, 0.35, 0], { rot: [Math.PI / 2, 0, 0] });
+      this.capParts.push(
+        this.part(h, new THREE.SphereGeometry(0.33, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.5), beanie, [0, 0.33, 0], { scale: [1, 1.05, 1] }),
+        this.part(h, new THREE.TorusGeometry(0.31, 0.045, 8, 26), this.toon(c.main), [0, 0.35, 0], { rot: [Math.PI / 2, 0, 0] }),
+      );
       // ニット帽のぼんぼり（揺れる）
       const pom = this.swingPivot(h, [0, 0.66, -0.02], 1.3);
       this.part(pom, new THREE.CylinderGeometry(0.012, 0.012, 0.05, 6), beanie, [0, 0.025, 0], { outline: false });
@@ -2145,9 +2150,11 @@ export class FighterModel {
       this.mouth();
       this.brows(0.05, c.hair);
       const helmet = this.hairToon(c.main);
-      this.part(h, new THREE.SphereGeometry(0.335, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.5), helmet, [0, 0.33, 0], { scale: [1, 0.95, 1.08] });
-      this.part(h, new THREE.BoxGeometry(0.06, 0.04, 0.5), this.toon(c.accent), [0, 0.62, 0], { outline: false });
-      this.part(h, new THREE.BoxGeometry(0.3, 0.025, 0.12), this.toon(0x15151c), [0, 0.42, 0.32], { rot: [0.25, 0, 0] });
+      this.capParts.push(
+        this.part(h, new THREE.SphereGeometry(0.335, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.5), helmet, [0, 0.33, 0], { scale: [1, 0.95, 1.08] }),
+        this.part(h, new THREE.BoxGeometry(0.06, 0.04, 0.5), this.toon(c.accent), [0, 0.62, 0], { outline: false }),
+        this.part(h, new THREE.BoxGeometry(0.3, 0.025, 0.12), this.toon(0x15151c), [0, 0.42, 0.32], { rot: [0.25, 0, 0] }),
+      );
       // 配達バッグ（背中）
       const bag = this.swingPivot(this.body, [0, 1.22, -0.2], 0.35);
       this.part(bag, new THREE.BoxGeometry(0.5, 0.48, 0.32), this.toon(c.main), [0, -0.22, -0.13]);
@@ -3925,7 +3932,8 @@ export type BBKind =
   | 'stance' | 'load' | 'swing' | 'whiff' | 'take' | 'sad'
   | 'set' | 'windup' | 'throw' | 'pump'
   | 'ready' | 'stand' | 'catchGround' | 'catchFly' | 'catchLine' | 'fthrow' | 'catcher'
-  | 'run' | 'trot' | 'slide';
+  | 'run' | 'trot' | 'slide'
+  | 'cheer';
 /** 野球の動き。t の意味は種類ごと（秒・フレーム・0〜1）。v = 投げる球種による手首の違い。gear = ヘルメット（打つ・走る）かグラブ（守る） */
 export interface BBAnim {
   kind: BBKind;
@@ -4089,7 +4097,18 @@ export function bbKeys(kind: BBKind, t: number, lefty: boolean, v = 0): { pose: 
     case 'swing': k = bbLerp(BB_SWING, t); break;
     case 'whiff': k = bbLerp(BB_WHIFF, t); break;
     case 'take': k = bbLerp(BB_TAKE, t); break;
-    case 'sad': k = v ? BB_SAD : bbRun(t, 'sad'); break;
+    case 'sad':
+      // v = 1：バットを持って立つ（三振）、v = 2：試合に負けて立ったままうなだれる、0：とぼとぼ歩く
+      if (v === 2) k = { ...BB_SAD, bat: undefined, lean: 0.24, headTilt: 0.62 + Math.sin(t * 1.3) * 0.04, armL: -0.08, armR: -0.08, armLz: 0.05, armRz: -0.05, bob: -0.03 };
+      else k = v ? BB_SAD : bbRun(t, 'sad');
+      break;
+    case 'cheer': {
+      // 試合に勝った：両手を上げて跳びはねる（ずらして、全員が同時に跳ばないように v で始まりを変える）
+      const ph = t * 7.5 + v;
+      const air = Math.max(0, Math.sin(ph));
+      k = { armR: -2.85 + Math.sin(ph * 2) * 0.2, armRz: -0.35, armL: -2.85 - Math.sin(ph * 2) * 0.2, armLz: 0.35, legL: -0.5 * air, legR: -0.3 * air, spinY: Math.sin(t * 2 + v) * 0.25, lean: -0.08, bob: air * 0.38, headTilt: -0.25 };
+      break;
+    }
     case 'set': {
       // キャッチャーのサインにうなずく（2回）
       const nod = (c: number) => Math.max(0, Math.sin(((t - c) / 0.28) * Math.PI));

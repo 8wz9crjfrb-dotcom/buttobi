@@ -158,7 +158,7 @@ export const BB = {
   zoneHideLead: 6,
   /** 投球モーション：A を押してから球が手を離れるまで（フレーム） */
   windup: 40,
-  /** 固有技を使える回数（1試合・投打合わせて） */
+  /** 固有技を使える回数（1試合・投げる固有球と打つ固有技それぞれ） */
   skillUses: 2,
   /** 得意球：変化球は曲がりがこの倍、ストレートは速さがこの倍 */
   favBreak: 1.1,
@@ -193,6 +193,8 @@ export const BB = {
   perPower: 0.07,
   /** 重力と空気抵抗（1秒あたり） */
   gravity: 9.8,
+  /** 打球の時間の速さ（1.2 = 1.2倍の速さで飛ぶ。飛ぶ道と距離は同じ、落ちるまでの時間が短くなる） */
+  ballTime: 1.2,
   drag: 0.035,
   /** フェンスまでの距離（両翼・センター） */
   fenceLine: 84,
@@ -200,7 +202,7 @@ export const BB = {
   /** ファウルになる角度（度） */
   foulDeg: 45,
   /** 守備：走る速さ（m/秒）・打ってから動き出すまで（フレーム）・手が届く距離・空中で取れる高さ */
-  fieldRun: 6,
+  fieldRun: 7.2,
   fieldReact: 22,
   catchR: 0.8,
   catchH: 2.0,
@@ -219,7 +221,7 @@ export const BB = {
   selfTagDist: 6,
   /** 内野ゴロの間に3塁走者がホームをねらう目安（フレーム）と、守備がタッチプレーでホームに投げる目安（フレーム） */
   runnerDare3: 40,
-  tagMargin: 25,
+  tagMargin: 38,
   /** 塁と塁の間（m） */
   basePath: 20.03,
   /** 1イニングの打席の数（チームごと） */
@@ -335,8 +337,9 @@ export class Baseball {
   /** ピッチャーが選んでいる球種（投げる前に選ぶ）と、固有球を使うか */
   choice: PitchKind = 'straight';
   choiceSkill = false;
-  /** 固有技の残り回数（slot ごと。投打合わせて） */
+  /** 固有技の残り回数（slot ごと）。投げる固有球と、打つ固有技は別々に数える */
   private skillLeft = new Map<number, number>();
+  private batSkillLeft = new Map<number, number>();
   /** 投げている球の固有球（なければ null）と、この球でバッターが使っている固有技 */
   pitchSkill: PitchSkill | null = null;
   batSkill: BatSkill | null = null;
@@ -375,17 +378,20 @@ export class Baseball {
     this.setup = setup;
     this.rng = new Rng(setup.seed);
     for (let t = 0; t < 2; t++) this.lines[t] = [];
-    for (const p of setup.players) this.skillLeft.set(p.slot, BB.skillUses);
+    for (const p of setup.players) {
+      this.skillLeft.set(p.slot, BB.skillUses);
+      this.batSkillLeft.set(p.slot, BB.skillUses);
+    }
   }
 
   /** 固有技の残り回数 */
-  skillsLeft(slot: number): number {
-    return this.skillLeft.get(slot) ?? 0;
+  skillsLeft(slot: number, kind: 'pitch' | 'bat'): number {
+    return (kind === 'pitch' ? this.skillLeft : this.batSkillLeft).get(slot) ?? 0;
   }
-  private spendSkill(slot: number): boolean {
-    const n = this.skillsLeft(slot);
+  private spendSkill(slot: number, kind: 'pitch' | 'bat'): boolean {
+    const n = this.skillsLeft(slot, kind);
     if (n <= 0) return false;
-    this.skillLeft.set(slot, n - 1);
+    (kind === 'pitch' ? this.skillLeft : this.batSkillLeft).set(slot, n - 1);
     return true;
   }
   /** キャラの持ち球ごとの、ホームベースでの曲がり（得意球は大きい） */
@@ -405,19 +411,19 @@ export class Baseball {
   /** ピッチャー：固有球を使うかを切りかえる（投げる前だけ。残りがあるとき） */
   toggleSkill(slot: number): void {
     if (this.pitcher.slot !== slot || (this.phase !== 'ready' && this.phase !== 'aim')) return;
-    if (!this.choiceSkill && this.skillsLeft(slot) <= 0) return;
+    if (!this.choiceSkill && this.skillsLeft(slot, 'pitch') <= 0) return;
     this.choiceSkill = !this.choiceSkill;
   }
   /** バッター：固有技を使う（ピッチャーが投げる前だけ。1球に1つ） */
   canBatSkill(slot: number): boolean {
-    if (this.batter.slot !== slot || (this.phase !== 'ready' && this.phase !== 'aim') || this.batSkill || this.skillsLeft(slot) <= 0) return false;
+    if (this.batter.slot !== slot || (this.phase !== 'ready' && this.phase !== 'aim') || this.batSkill || this.skillsLeft(slot, 'bat') <= 0) return false;
     if (bbRep(this.batter.charId).bs === 'steal' && !this.bases.some(Boolean)) return false;
     return true;
   }
   useBatSkill(slot: number): void {
     if (!this.canBatSkill(slot)) return;
     const bs = bbRep(this.batter.charId).bs;
-    this.spendSkill(slot);
+    this.spendSkill(slot, 'bat');
     this.batSkill = bs;
     this.events.push({ k: 'skill', slot, bat: true, name: BAT_SKILLS[bs].name, desc: BAT_SKILLS[bs].desc });
     if (bs === 'steal') {
@@ -449,9 +455,11 @@ export class Baseball {
   /** 次の球を待つ（1球ごとの固有技は消える） */
   private toReady(): void {
     this.phase = 'ready';
+    // 次の球：バットの位置はまん中に戻す
+    this.resetCursor();
     this.timer = BB.readyT;
     this.batSkill = null;
-    this.choiceSkill = this.choiceSkill && this.skillsLeft(this.pitcher.slot) > 0;
+    this.choiceSkill = this.choiceSkill && this.skillsLeft(this.pitcher.slot, 'pitch') > 0;
   }
   /** 球が見えないとき（バグ球） */
   get ballHidden(): boolean {
@@ -503,6 +511,11 @@ export class Baseball {
     this.cursorV = { x: 0, y: 0 };
   }
   /** バットを動かせるとき：次の球を待っている間（ピッチャーが球種を選んでいる・投げる前）と、球が来ていてまだ振っていない間 */
+  /** バットの位置をストライクゾーンのまん中に戻す */
+  resetCursor(): void {
+    this.cursor = { x: 0, y: (BB.zone.y1 + BB.zone.y2) / 2 };
+    this.cursorV = { x: 0, y: 0 };
+  }
   get cursorFree(): boolean {
     const ph = this.phase;
     return ph === 'ready' || ph === 'aim' || ph === 'call' || (ph === 'pitch' && this.swingAt < 0);
@@ -580,7 +593,7 @@ export class Baseball {
     // ピッチャー：選んでいる球種・固有球は、投げるときにいっしょに送るので端末の方を残す
     if (choosing && this.pitcher.slot === mySlot && (this.phase === 'ready' || this.phase === 'aim')) {
       this.choice = choice;
-      this.choiceSkill = choiceSkill && this.skillsLeft(mySlot) > 0;
+      this.choiceSkill = choiceSkill && this.skillsLeft(mySlot, 'pitch') > 0;
     }
   }
   /** 端末の表示用コピーを1フレーム進める（判定や結果はサーバーが決めるので、ここでは決めない）。my = 自分の操作 */
@@ -732,7 +745,7 @@ export class Baseball {
     if (!rep.pitches.includes(type)) type = 'straight';
     // 固有球（バッターのハッキング中は、使っても普通の球になる）
     let ps: PitchSkill | null = null;
-    if (this.choiceSkill && this.spendSkill(pit.slot)) {
+    if (this.choiceSkill && this.spendSkill(pit.slot, 'pitch')) {
       ps = rep.ps;
       this.events.push({ k: 'skill', slot: pit.slot, bat: false, name: PITCH_SKILLS[ps].name, desc: PITCH_SKILLS[ps].desc });
     }
@@ -1137,7 +1150,7 @@ export class BBCpu {
         const side = 0;
         // 固有球：追い込んだときや、ピンチのときに使う
         const pinch = g.strikes === 2 || g.bases[1] || g.bases[2];
-        const skill = g.skillsLeft(slot) > 0 && pinch && this.rng.chance(0.3);
+        const skill = g.skillsLeft(slot, 'pitch') > 0 && pinch && this.rng.chance(0.3);
         pl = { wait: 30 + Math.floor(this.rng.range(0, 70)), x, y, type, side, swing: false, at: g.pa * 100 + g.balls * 10 + g.strikes + g.inning * 1000 + g.half * 500, ex: 0, ey: 0, skill };
         this.plan.set(slot, pl);
       }
@@ -1326,9 +1339,13 @@ export function ballPath(h: HitInit, frames = 600): { p: number[]; land: number;
   let x = h.x;
   let y = h.y;
   let z = h.z;
-  let vx = h.vx;
-  let vy = h.vy;
-  let vz = h.vz;
+  // 時間を速める：速さを ts 倍・重力を ts² 倍にすると、空気抵抗（速さの2乗）も合わせて同じ道を ts 倍の速さで通る
+  const ts = BB.ballTime;
+  const grav = BB.gravity * ts * ts;
+  const decay = 1 - (1 - BB.rollDecay) * ts;
+  let vx = h.vx * ts;
+  let vy = h.vy * ts;
+  let vz = h.vz * ts;
   let land = -1;
   let homer = -1;
   const dt = 1 / 60;
@@ -1340,7 +1357,7 @@ export function ballPath(h: HitInit, frames = 600): { p: number[]; land: number;
     vx *= k;
     vz *= k;
     // 転がっている間は重力で沈まない（はね直しにしない）
-    if (!(y <= 0 && vy === 0)) vy = vy * k - BB.gravity * dt;
+    if (!(y <= 0 && vy === 0)) vy = vy * k - grav * dt;
     x += vx * dt;
     y += vy * dt;
     z += vz * dt;
@@ -1364,12 +1381,12 @@ export function ballPath(h: HitInit, frames = 600): { p: number[]; land: number;
       vy = Math.abs(vy) * BB.bounce;
       vx *= BB.roll;
       vz *= BB.roll;
-      if (vy < 1.2) vy = 0;
+      if (vy < 1.2 * ts) vy = 0;
     }
     if (y <= 0 && vy === 0) {
       // 芝の上を転がる：少しずつ遅くなる
-      vx *= BB.rollDecay;
-      vz *= BB.rollDecay;
+      vx *= decay;
+      vz *= decay;
     }
     p.push(x, y, z);
   }

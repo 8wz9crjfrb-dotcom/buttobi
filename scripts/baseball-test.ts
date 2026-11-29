@@ -355,7 +355,7 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8, skill = false) => {
   throwNow(g, 'straight', 0.1, 0.9, true);
   const e = g.pitchInfo();
   check('固有球ロックオン：ゾーンの隅に来る', Math.abs(Math.abs(e.x) - (BB.zone.x - 0.03)) < 0.02 && Math.abs(e.y - (BB.zone.y2 - 0.04)) < 0.02, `x ${e.x.toFixed(2)} y ${e.y.toFixed(2)}`);
-  check('固有球を使うと残りが1つ減る', g.skillsLeft(g.pitcher.slot) === BB.skillUses - 1 && g.pitchSkill === 'lockon');
+  check('固有球を使うと残りが1つ減る', g.skillsLeft(g.pitcher.slot, 'pitch') === BB.skillUses - 1 && g.pitchSkill === 'lockon');
 }
 {
   // ハッキング：曲がらない・固有球も消える
@@ -367,7 +367,7 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8, skill = false) => {
   check('打者の固有ハッキング：変化球が曲がらず、相手の固有球も消える', Math.abs(e.x) < 0.12 && g.pitchSkill === null && g.batSkill === 'hack', `x ${e.x.toFixed(2)}`);
 }
 {
-  // 回数：投打合わせて2回まで
+  // 回数：打つ固有技は1試合2回まで（投げる固有球とは別に数える）
   const g = withChars('guard', 'guard');
   until(g, () => g.phase === 'aim');
   const me = g.batter.slot;
@@ -379,7 +379,8 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8, skill = false) => {
   until(g, () => g.phase === 'call', pitchAt(-0.6, 1.5));
   until(g, () => g.phase === 'ready');
   g.useBatSkill(me);
-  check('固有技は1試合2回まで', g.skillsLeft(me) === 0 && g.batSkill === null);
+  check('打つ固有技は1試合2回まで', g.skillsLeft(me, 'bat') === 0 && g.batSkill === null);
+  check('打つ固有技を使っても、投げる固有球の回数は減らない', g.skillsLeft(me, 'pitch') === BB.skillUses);
 }
 {
   // 盗塁：走者がいないと使えない、いると1つ進む
@@ -402,9 +403,9 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8, skill = false) => {
     const g = new Baseball(su);
     const cpu = new BBCpu(seed);
     until(g, () => g.finished, (gg) => new Map([[0, cpu.think(gg, 0)], [1, cpu.think(gg, 1)]]), 60 * 60 * 30);
-    used += 4 - g.skillsLeft(0) - g.skillsLeft(1);
+    used += 8 - g.skillsLeft(0, 'pitch') - g.skillsLeft(1, 'pitch') - g.skillsLeft(0, 'bat') - g.skillsLeft(1, 'bat');
   }
-  check('CPU：固有技を使う（2回まで）', used > 5, `10試合で ${used} 回`);
+  check('CPU：固有技を使う（投打それぞれ2回まで）', used > 5, `10試合で ${used} 回`);
 }
 
 // ---- チーム戦（2対2）：打順はチームの中で回り、ピッチャーはイニングごとに交代

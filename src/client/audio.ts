@@ -220,7 +220,7 @@ export class Sfx {
 // ---------------------------------------------------------------------------
 // BGM（Web Audio でその場で組み立てるオリジナル曲。音声ファイルは使わない）
 
-export type TrackId = 'menu' | 'plain' | 'rooftop' | 'cyber' | 'vault' | 'studio' | 'timeline' | 'gacha' | 'arcade' | 'lab' | 'gym' | 'livebar' | 'room' | 'debut';
+export type TrackId = 'menu' | 'stadium' | 'plain' | 'rooftop' | 'cyber' | 'vault' | 'studio' | 'timeline' | 'gacha' | 'arcade' | 'lab' | 'gym' | 'livebar' | 'room' | 'debut';
 
 interface Track {
   bpm: number;
@@ -230,16 +230,35 @@ interface Track {
   chords: number[][];
   /** メロディに使う音階（主音からの半音数） */
   scale: number[];
-  drums: 'soft' | 'drive' | 'half';
+  drums: 'soft' | 'drive' | 'half' | 'cheer';
   seed: number;
   lead: OscillatorType;
+  /** 決まったメロディ（64ステップ。主音からの半音数、null = 休み）。ないときは seed から作る */
+  melody?: (number | null)[];
+  /** メロディを1オクターブ下でも重ねる（ブラスバンドのような厚み） */
+  brass?: boolean;
 }
+
+/** 野球の応援歌ふうのメロディ（このゲームのオリジナル）。1小節 = 16ステップ */
+const _ = null;
+const STADIUM_MELODY: (number | null)[] = [
+  // 1小節目（I）：かけ上がって呼びかける
+  0, _, 4, _, 7, _, 7, _, 9, _, 7, _, 4, _, _, _,
+  // 2小節目（IV）：みんなで声をそろえる
+  5, _, 5, _, 9, _, 12, _, 12, _, 9, _, 5, _, _, _,
+  // 3小節目（V）：盛り上げる
+  7, _, 11, _, 14, _, 14, _, 12, _, 11, _, 9, _, 11, _,
+  // 4小節目（I）：決めて終わる（ここで手拍子）
+  12, _, _, _, 7, _, 9, _, 12, _, _, _, _, _, _, _,
+];
 
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
 const MINOR = [0, 2, 3, 5, 7, 8, 10];
 const DORIAN = [0, 2, 3, 5, 7, 9, 10];
 
 const TRACKS: Record<TrackId, Track> = {
+  // 野球場：ブラスバンドの応援歌ふう。大太鼓と手拍子（D長調 I-IV-V-I）
+  stadium: { bpm: 132, root: 50, chords: [[0, 4, 7], [5, 9, 12], [7, 11, 14], [0, 4, 7]], scale: MAJOR, drums: 'cheer', seed: 7, lead: 'square', melody: STADIUM_MELODY, brass: true },
   // メニュー：ゆったり（F長調 I-vi-IV-V）
   menu: { bpm: 100, root: 53, chords: [[0, 4, 7], [9, 12, 16], [5, 9, 12], [7, 11, 14]], scale: MAJOR, drums: 'soft', seed: 11, lead: 'triangle' },
   // そらの台地：明るく速い（C長調 I-V-vi-IV）
@@ -321,7 +340,7 @@ export class Music {
     this.trackId = id;
     if (!this.ctx) return; // まだ音を出せない（最初のタップ待ち）
     this.track = TRACKS[id];
-    this.melody = makeMelody(this.track);
+    this.melody = this.track.melody ?? makeMelody(this.track);
     this.step = 0;
     this.nextTime = this.ctx.currentTime + 0.1;
     this.timer = setInterval(() => this.schedule(), 25);
@@ -362,14 +381,24 @@ export class Music {
     }
     // メロディ
     const m = this.melody[step];
-    if (m !== null && m !== undefined) this.note(tr.root + 24 + m, t, dur * 1.7, tr.lead, tr.lead === 'sawtooth' ? 0.09 : 0.13);
+    if (m !== null && m !== undefined) {
+      this.note(tr.root + 12 + (tr.brass ? 0 : 12) + m, t, dur * 1.7, tr.lead, tr.lead === 'sawtooth' ? 0.09 : 0.13);
+      // ブラス：1オクターブ下をのこぎり波で重ねて、ラッパのような厚みにする
+      if (tr.brass) this.note(tr.root + m, t, dur * 1.6, 'sawtooth', 0.07);
+    }
     // ピンチ：細かいハイハットと、小節の頭に高い音を足して盛り上げる
     if (this.pinch) {
       this.hat(t, 0.07);
       if (s === 0) this.note(tr.root + 36 + chord[0], t, dur * 3, 'square', 0.05);
     }
     // ドラム
-    if (tr.drums === 'soft') {
+    if (tr.drums === 'cheer') {
+      // 応援の大太鼓（ドン・ドン・ドドン）と手拍子
+      if (s === 0 || s === 4 || s === 8 || s === 10 || s === 12) this.kick(t, s === 10 ? 0.6 : 0.85);
+      if (s === 4 || s === 12) this.clap(t, 0.55);
+      if (bar === 3 && (s === 2 || s === 6 || s === 14)) this.clap(t, 0.45);
+      if (s % 4 === 2) this.hat(t, 0.05);
+    } else if (tr.drums === 'soft') {
       if (s === 0 || s === 8) this.kick(t, 0.5);
       if (s % 4 === 2) this.hat(t, 0.08);
     } else if (tr.drums === 'half') {
@@ -427,6 +456,12 @@ export class Music {
 
   private snare(t: number, vol: number): void {
     this.noiseHit(t, vol, 0.14, 'bandpass', 1800);
+  }
+
+  /** 手拍子（短く鳴る雑音を少しずらして重ねる） */
+  private clap(t: number, vol: number): void {
+    this.noiseHit(t, vol, 0.06, 'bandpass', 1300);
+    this.noiseHit(t + 0.012, vol * 0.8, 0.08, 'bandpass', 1100);
   }
 
   private hat(t: number, vol: number): void {

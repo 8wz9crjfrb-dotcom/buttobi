@@ -105,6 +105,8 @@ export class BaseballScreen {
   private camLook = new THREE.Vector3();
   private msgT = 0;
   private swingT = -1;
+  private prevPhase = '';
+  private cursorResets = 0;
   /** 打者の動き：振った・空振り（よろける）・見逃し */
   private batAnim: 'swing' | 'whiff' | 'take' = 'swing';
   private pitchAnimT = -1;
@@ -333,8 +335,17 @@ export class BaseballScreen {
       cy0 = this.game.cursor.y;
       ev.preventDefault();
     });
+    let seen = this.cursorResets;
     drag.addEventListener('pointermove', (ev) => {
       if (ev.pointerId !== pid) return;
+      // 次の球でバットがまん中に戻ったら、指を置いたままでもそこから動かす
+      if (seen !== this.cursorResets) {
+        seen = this.cursorResets;
+        sx = ev.clientX;
+        sy = ev.clientY;
+        cx0 = this.game.cursor.x;
+        cy0 = this.game.cursor.y;
+      }
       const k = this.worldPerPx();
       // バッター視点では、画面の右が x のマイナス側
       this.game.setCursor(this.mySlot, cx0 - (ev.clientX - sx) * k, cy0 - (ev.clientY - sy) * k);
@@ -507,6 +518,13 @@ export class BaseballScreen {
       for (const e of g.events) this.onEvent(e);
     }
     if (this.acc > 0.2) this.acc = 0;
+    // 次の球になったら、バットのカーソルをまん中に戻す（オンラインでは端末のカーソルを使うので、ここでも戻す）
+    const g0 = this.game;
+    if (g0.phase === 'ready' && this.prevPhase !== 'ready') {
+      if (g0.batter.slot === this.mySlot) g0.resetCursor();
+      this.cursorResets++;
+    }
+    this.prevPhase = g0.phase;
     this.updateScene(dt);
     this.updateUi(false);
     this.stadium.update(dt, this.time);
@@ -514,7 +532,7 @@ export class BaseballScreen {
     this.updateBoard();
     if (this.game.finished && !this.ended) {
       this.ended = true;
-      window.setTimeout(() => this.hooks.onEnd(this.game, this.mySlot), 1400);
+      window.setTimeout(() => this.hooks.onEnd(this.game, this.mySlot), 3200);
     }
   }
 
@@ -807,6 +825,21 @@ export class BaseballScreen {
     model.root.position.set(x, y, z);
   }
 
+  /** 試合終了：勝ったチームは両手を上げて跳びはね、負けたチームはうなだれる（引き分けはそのまま立つ） */
+  private ceremony(pose: (slot: number, x: number, z: number, turn: number, move: ViewFighter['move'], frame: number, bb?: BBAnim | null) => void): void {
+    const g = this.game;
+    const w = g.winner;
+    for (let t = 0; t < 2; t++) {
+      const side = t === w || (w < 0 && t === 0) ? 1 : -1;
+      g.teamPlayers(t).forEach((p, i) => {
+        const lefty = bbHand(p.charId).thr === 'L';
+        const bb: BBAnim = w < 0 ? { kind: 'stand', t: this.time, lefty, gear: 'field' } : t === w ? { kind: 'cheer', t: this.time, lefty, v: i * 1.7, gear: 'field' } : { kind: 'sad', t: this.time, lefty, v: 2, gear: 'field' };
+        // 勝ったチームは画面の左・手前、負けたチームは右・少し奥。カメラの方を向く
+        pose(p.slot, side * (1.6 + i * 1.5), t === w ? 9.5 : 11, Math.PI + side * 0.25, null, 0, bb);
+      });
+    }
+  }
+
   /** 送球を受けに塁に入る守備の番号（いなければ -1） */
   private coverOf(pl: BBPlay, b: number): number {
     if (b < 0 || pl.selfTag) return -1;
@@ -1037,7 +1070,8 @@ export class BaseballScreen {
     }
     if (this.swingT >= 0) this.swingT += dt * 60;
     if (this.pitchAnimT >= 0) this.pitchAnimT += dt * 60;
-    if (!g.finished || g.phase === 'end') {
+    if (g.finished) this.ceremony(pose);
+    else {
       // バッター（右打ち：バッター視点で画面の左のボックス = x のプラス側）。ホームベースの方を向いて構える
       const bs = bbHand(g.batter.charId).bat === 'L' ? -1 : 1;
       const bLefty = bs < 0;
@@ -1070,7 +1104,7 @@ export class BaseballScreen {
     // 守備と走者
     for (const e of this.extras.values()) e.model.root.visible = false;
     const pl = g.play && (g.phase === 'hit' || g.phase === 'result') ? g.play : null;
-    if (!g.finished || g.phase === 'end') this.updateFieldAndRunners(pl, g.playT, dt, pose);
+    if (!g.finished) this.updateFieldAndRunners(pl, g.playT, dt, pose);
     this.updateTossBat(pl, dt);
     // ボール
     // 打つ側から見ると、近づく球は遠近で手元ほど速く見えるので、見た目だけ手元で少しゆっくりにする（ホームベースに着く時は同じ）
@@ -1135,14 +1169,16 @@ export class BaseballScreen {
     this.batSweet.rotation.y = Math.PI;
     // 狙いの印（投げ出す向き）と、曲がって来る所までの点線
     const aiming = role === 'pitch' && g.phase === 'aim' && !this.selecting;
-    this.aimMark.visible = aiming;
+    // 投げたあとも、球が来るまでは狙いの印と点線を残す（曲がり方を見比べられるように。固有球のときは出さない）
+    const flight = role === 'pitch' && g.phase === 'pitch' && g.windup <= 0 && !g.pitchSkill && g.pitchType !== 'straight';
+    this.aimMark.visible = aiming || flight;
     this.aimMark.position.set(g.aim.x, g.aim.y, 0);
     this.aimMark.scale.setScalar(1.5);
     this.aimMark.rotation.y = 0;
     const ps = g.choiceSkill ? bbRep(g.pitcher.charId).ps : null;
-    const sh = ps === 'swap' ? { x: 0, y: pitchShift('fork', bbStats(g.pitcher.charId).brk).y * 1.4 } : g.shiftOf(g.pitcher.charId, ps ? skillBase(g.pitcher.charId) : g.choice);
+    const sh = flight ? g.shiftOf(g.pitcher.charId, g.pitchType) : ps === 'swap' ? { x: 0, y: pitchShift('fork', bbStats(g.pitcher.charId).brk).y * 1.4 } : g.shiftOf(g.pitcher.charId, ps ? skillBase(g.pitcher.charId) : g.choice);
     // ロックオン・学習球・ガチャ球は、狙いと関係なく決まるので点線は出さない
-    const bend = aiming && (sh.x !== 0 || sh.y !== 0) && ps !== 'lockon' && ps !== 'learn' && ps !== 'gacha';
+    const bend = (flight || (aiming && ps !== 'lockon' && ps !== 'learn' && ps !== 'gacha')) && (sh.x !== 0 || sh.y !== 0);
     this.breakDots.forEach((d, i) => {
       const t = (i + 1) / (this.breakDots.length + 1);
       d.visible = bend;
@@ -1181,7 +1217,12 @@ export class BaseballScreen {
     // 球を捕ったあと（ホームランはダイヤモンドを回るころ）は、内野全体を上から見て、走者がどこまで行くか分かるようにする
     // ホームランは花火を見せてから
     const diamond = !!pl && pl.kind !== 'foul' && g.playT >= (pl.kind === 'homer' ? pl.end + 130 : pl.tf + 8);
-    if (diamond) {
+    if (g.finished) {
+      // 試合終了：選手たちを正面から
+      cp.set(0, 2.4, 2.5);
+      look.set(0, 1.0, 10.5);
+      fov = 46;
+    } else if (diamond) {
       cp.set(0, 30, -20);
       look.set(0, 0, 17);
       fov = 46;
@@ -1240,17 +1281,22 @@ export class BaseballScreen {
       const pos = cam.position.clone().addScaledVector(fwd, d).addScaledVector(right, -halfW * 0.6).addScaledVector(up, -halfH * 0.98);
       pm.root.position.copy(pos);
       pm.root.scale.setScalar(sc);
-      // 本当の球の位置はカメラのすぐ前（ピッチャーの本当の位置）から始まるので、カメラから 12m 離れるまでは手元から寄せていく
+      // 本当の球の位置はカメラのすぐ前（ピッチャーの本当の位置）から始まるので、少し離れるまでは手元から寄せていく。
+      // 寄せるのは変化が始まる前（投げてすぐ）だけにして、そのあとの曲がりは本当の道のまま見せる
+      const NEAR = 6.5;
       const real = this.ball.position.clone();
       const dr = cam.position.distanceTo(real);
-      if (g.phase === 'pitch' && g.windup <= 0 && dr < 12) {
+      if (g.phase === 'pitch' && g.windup <= 0 && dr < NEAR) {
         const hand = pos.clone().addScaledVector(up, 1.35 * sc).addScaledVector(right, 0.25 * sc);
-        const k = Math.max(0, Math.min(1, (dr - 2.6) / (12 - 2.6)));
-        this.ball.position.lerpVectors(hand, real, k);
-        // 見かけの大きさは 12m 先の球と同じくらいにする
-        this.ball.scale.setScalar(cam.position.distanceTo(this.ball.position) / 12);
+        const k = Math.max(0, Math.min(1, (dr - 2.6) / (NEAR - 2.6)));
+        const e = k * k * (3 - 2 * k);
+        this.ball.position.lerpVectors(hand, real, e);
+        // 見かけの大きさは NEAR 先の球と同じくらいにする
+        this.ball.scale.setScalar(cam.position.distanceTo(this.ball.position) / NEAR);
         for (const m of this.trail) m.visible = false;
       } else this.ball.scale.setScalar(1);
+      // 残像はカメラのすぐ前（寄せている間）の分は出さない
+      for (const m of this.trail) if (m.visible && m.position.distanceTo(cam.position) < 7) m.visible = false;
     } else this.ball.scale.setScalar(1);
     this.ui.querySelector<HTMLElement>('.bb-help')!.classList.toggle('gone', this.time - this.helpAt > 5);
     // 投げる番：時間が来ると自動で投げるので、残り10秒からカウントダウンを出す
@@ -1331,7 +1377,7 @@ export class BaseballScreen {
       rows += `<div class="bb-rep-row${fav ? ' fav' : ''}"><i class="bb-rep-arrow" style="transform:rotate(${ang.toFixed(0)}deg)">➜</i><b>${fav ? '★' : ''}${PITCH_NAMES[kind]}</b><span class="bb-rep-lv">${'●'.repeat(lv)}${'○'.repeat(5 - lv)}</span></div>`;
     }
     const st = pitchKmh(g.speedOf(id, 'straight'));
-    const left = g.skillsLeft(g.pitcher.slot);
+    const left = g.skillsLeft(g.pitcher.slot, 'pitch');
     const dots = Array.from({ length: BB.skillUses }, (_, i) => `<i class="${i < left ? 'on' : ''}"></i>`).join('');
     return `<div class="bb-rep-st">${handText(id).slice(0, 3)} ／ ${r.fav === 'straight' ? '★' : ''}ストレート ${st}km/h</div>
       <div class="bb-rep-rows">${rows}</div>
@@ -1356,7 +1402,7 @@ export class BaseballScreen {
       this.selecting = true;
     }
     const picking = role === 'pitch' && (g.phase === 'ready' || g.phase === 'aim') && this.selecting;
-    const key = [g.inning, g.half, g.pa, g.balls, g.strikes, g.outs, g.bases.join(), g.score.join(), role, g.phase, g.finished, picking, g.choice, g.choiceSkill, g.batSkill, g.setup.players.map((p) => g.skillsLeft(p.slot)).join()].join('|');
+    const key = [g.inning, g.half, g.pa, g.balls, g.strikes, g.outs, g.bases.join(), g.score.join(), role, g.phase, g.finished, picking, g.choice, g.choiceSkill, g.batSkill, g.setup.players.map((p) => `${g.skillsLeft(p.slot, 'pitch')}${g.skillsLeft(p.slot, 'bat')}`).join()].join('|');
     if (key === this.lastKey && !force) return;
     this.lastKey = key;
     // チームが2人以上なら「あなたのチーム」「相手チーム」（観戦なら先攻・後攻）
@@ -1379,10 +1425,10 @@ export class BaseballScreen {
       el.classList.toggle('on', g.bases[i]);
     });
     // 固有技の残り回数（お互いに見える）
-    const sk = (slot: number) => `<span class="bb-dots">${Array.from({ length: BB.skillUses }, (_, i) => `<i class="${i < g.skillsLeft(slot) ? 'on' : ''}"></i>`).join('')}</span>`;
+    const sk = (slot: number, kind: 'pitch' | 'bat') => `<span class="bb-dots">${Array.from({ length: BB.skillUses }, (_, i) => `<i class="${i < g.skillsLeft(slot, kind) ? 'on' : ''}"></i>`).join('')}</span>`;
     this.ui.querySelector<HTMLElement>('.bb-matchup')!.innerHTML = g.finished
       ? ''
-      : `<span>投 ${esc(g.pitcher.name)}（${esc(getCharacter(g.pitcher.charId).name)}）固有${sk(g.pitcher.slot)}</span><span>打 ${esc(g.batter.name)}（${esc(getCharacter(g.batter.charId).name)}）固有${sk(g.batter.slot)}</span>`;
+      : `<span>投 ${esc(g.pitcher.name)}（${esc(getCharacter(g.pitcher.charId).name)}）固有球${sk(g.pitcher.slot, 'pitch')}</span><span>打 ${esc(g.batter.name)}（${esc(getCharacter(g.batter.charId).name)}）固有${sk(g.batter.slot, 'bat')}</span>`;
     this.ui.querySelector<HTMLElement>('.bb-rep')!.innerHTML = g.finished ? '' : this.repHtml();
     const help = this.ui.querySelector<HTMLElement>('.bb-help')!;
     const helpHtml =
@@ -1423,7 +1469,7 @@ export class BaseballScreen {
     pick.classList.toggle('lefty', bbHand(g.pitcher.charId).thr === 'L');
     {
       const sb = pick.querySelector<HTMLElement>('.bb-pick-skill')!;
-      const left = g.skillsLeft(g.pitcher.slot);
+      const left = g.skillsLeft(g.pitcher.slot, 'pitch');
       sb.querySelector('b')!.textContent = `固有球「${PITCH_SKILLS[own.ps].name}」`;
       sb.querySelector('small')!.textContent = left > 0 ? `残り${left}回` : '残り0回';
       sb.classList.toggle('on', g.choiceSkill);
@@ -1439,7 +1485,7 @@ export class BaseballScreen {
     // 固有技のボタン
     const before = g.phase === 'ready' || g.phase === 'aim';
     const pBtn = this.ui.querySelector<HTMLElement>('.bb-pskill')!;
-    const pLeft = g.skillsLeft(this.mySlot);
+    const pLeft = g.skillsLeft(this.mySlot, 'pitch');
     pBtn.classList.toggle('show', role === 'pitch' && before);
     pBtn.classList.toggle('on', g.choiceSkill);
     pBtn.classList.toggle('off', !g.choiceSkill && pLeft <= 0);
@@ -1450,7 +1496,7 @@ export class BaseballScreen {
     bBtn.classList.toggle('show', role === 'bat' && (before || (g.phase === 'pitch' && g.batSkill !== null)));
     bBtn.classList.toggle('on', g.batSkill !== null);
     bBtn.classList.toggle('off', g.batSkill === null && !g.canBatSkill(this.mySlot));
-    bBtn.innerHTML = `固有「${BAT_SKILLS[bsk].name}」<em>${BAT_SKILLS[bsk].desc}</em><small>${g.batSkill ? '発動中 ✓' : g.skillsLeft(this.mySlot) <= 0 ? '残り0回' : bsk === 'steal' && !g.bases.some(Boolean) ? '走者がいると使える' : `残り${g.skillsLeft(this.mySlot)}回・タップで使う`}</small>`;
+    bBtn.innerHTML = `固有「${BAT_SKILLS[bsk].name}」<em>${BAT_SKILLS[bsk].desc}</em><small>${g.batSkill ? '発動中 ✓' : g.skillsLeft(this.mySlot, 'bat') <= 0 ? '残り0回' : bsk === 'steal' && !g.bases.some(Boolean) ? '走者がいると使える' : `残り${g.skillsLeft(this.mySlot, 'bat')}回・タップで使う`}</small>`;
     // 打つ番：画面をなぞってバットを動かす（スティックとボタンは隠す）
     this.ui.querySelector<HTMLElement>('.bb-drag')!.classList.toggle('on', role === 'bat');
     this.hooks.setPad(role === 'pitch' && before ? (this.selecting ? 'select' : 'aim') : role === 'bat' ? 'bat' : 'wait');
