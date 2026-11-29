@@ -6897,7 +6897,8 @@ table.rec td:first-child {
 }
 /* 野球：キャラ選択では性能を 3 列 × 2 行、持ち球・固有技は小さめに。入りきらなければ説明の所だけスクロール */
 .char-detail .bb-stats {
-  grid-template-columns: auto auto auto auto;
+  display: flex;
+  flex-wrap: wrap;
   gap: 2px 12px;
   margin: 2px 0;
 }
@@ -6907,18 +6908,19 @@ table.rec td:first-child {
   margin-top: 2px;
 }
 .charsel-screen .char-detail {
+  overflow-x: hidden;
   overflow-y: auto;
   min-height: 0;
 }
-/* 野球のキャラ選択：キャラの一覧を3列にして、性能・持ち球・固有技を入れる場所を作る */
-.charsel-bb .chars {
+/* キャラ選択：キャラの一覧を3列にして、下の説明（技・性能）が入る場所を作る */
+.charsel-screen .chars {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-.charsel-bb .char-card {
+.charsel-screen .char-card {
   font-size: 11px;
   gap: 5px;
 }
-.charsel-bb .char-card .swatch {
+.charsel-screen .char-card .swatch {
   width: 16px;
   height: 16px;
 }
