@@ -61,6 +61,35 @@ export class Sfx {
     this.burst(0.08 + p * 0.15, 0.5 + p * 0.4, 1800 - p * 1200);
     this.tone(220 - p * 120, 0.08 + p * 0.12, 'square', 0.15 + p * 0.15, 60);
   }
+  /** 野球：バットの芯でとらえた（高く乾いたカキーン） */
+  batSweet(): void {
+    this.burst(0.05, 0.9, 7000);
+    this.tone(2100, 0.07, 'square', 0.16, 1400);
+    this.tone(1400, 0.22, 'triangle', 0.12, 1100);
+    setTimeout(() => this.burst(0.35, 0.25, 2600), 40);
+  }
+  /** 野球：芯を外して当たった（にぶいコツッ） */
+  batHit(): void {
+    this.burst(0.06, 0.55, 1200);
+    this.tone(260, 0.09, 'triangle', 0.2, 130);
+  }
+  /** 野球：点が入った（明るい短いファンファーレと歓声） */
+  runScore(): void {
+    [659, 784, 988, 1319].forEach((f, i) => setTimeout(() => this.tone(f, i === 3 ? 0.3 : 0.1, 'square', 0.12), i * 85));
+    this.burst(0.9, 0.22, 1800);
+  }
+  /** 野球：ホームラン（長めのファンファーレと大歓声） */
+  homerFanfare(): void {
+    [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => setTimeout(() => this.tone(f, i === 6 ? 0.5 : 0.13, 'square', 0.13), i * 110));
+    this.burst(1.6, 0.3, 1600);
+    setTimeout(() => this.burst(1.2, 0.25, 2200), 500);
+  }
+  /** 野球：ホームラン確定の演出（キラッと上がっていく音） */
+  homerSure(): void {
+    this.tone(500, 0.5, 'sine', 0.18, 2200);
+    setTimeout(() => this.tone(1568, 0.25, 'triangle', 0.14), 260);
+    setTimeout(() => this.tone(2093, 0.35, 'triangle', 0.12), 380);
+  }
   /** 玉入れ：ボールを打った（ポンという音。強いほど低く大きい） */
   kick(power: number): void {
     const p = Math.min(1, power / 20);

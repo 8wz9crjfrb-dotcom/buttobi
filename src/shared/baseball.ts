@@ -263,6 +263,8 @@ export interface BBPlayer {
   /** CPU の強さ（1〜9） */
   level: number;
   team: number;
+  /** 表示の色（オンラインで先攻・後攻を入れかえても、ロビーの赤・青のまま見せる） */
+  color?: number;
 }
 
 export interface BBSetup {
@@ -277,7 +279,7 @@ export type BBEvent =
   | { k: 'skill'; slot: number; bat: boolean; name: string; desc: string }
   | { k: 'pitch'; type: PitchKind }
   | { k: 'swing' }
-  | { k: 'contact'; q: number }
+  | { k: 'contact'; q: number; sweet?: boolean }
   | { k: 'call'; c: BBCall }
   | { k: 'result'; r: BBResult; runs: number; note?: string }
   | { k: 'change' }
@@ -877,7 +879,8 @@ export class Baseball {
     const launch = clamp(16 - dy * 38 * (1 + core * 0.9) + lowHigh + (this.rng.next() - 0.5) * (8 + 28 * core), -15, 68);
     // タイミングが早いと引っ張り（右打ちなので左＝3塁側、x のプラス）、遅いと流し（右）
     const spray = (bbHand(this.batter.charId).bat === 'L' ? 1 : -1) * diff * 7 + (this.rng.next() - 0.5) * (10 + 14 * core);
-    this.events.push({ k: 'contact', q });
+    // 芯でとらえて、タイミングもほぼ合った当たり（カキーンの音・演出に使う）
+    this.events.push({ k: 'contact', q, ...(core === 0 && Math.abs(diff) <= 2 ? { sweet: true } : {}) });
     const la = (launch * Math.PI) / 180;
     const sa = (spray * Math.PI) / 180;
     this.hitBall = {

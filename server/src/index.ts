@@ -700,6 +700,7 @@ export class Room extends DurableObject<Env> {
         l.rules = {
           mode: (['time', 'stamina', 'area', 'ball', 'crown', 'vault', 'bounty', 'coins', 'baseball'] as const).find((m) => m === r?.mode) ?? 'stock',
           innings: [1, 2, 3, 5].includes(Number(r?.innings)) ? Number(r.innings) : 2,
+          bbFirst: r?.bbFirst === 'a' || r?.bbFirst === 'b' ? r.bbFirst : 'random',
           crownGoal: [20, 30, 45].includes(Number(r?.crownGoal)) ? Number(r.crownGoal) : 30,
           vaultHp: [250, 400, 600].includes(Number(r?.vaultHp)) ? Number(r.vaultHp) : 400,
           vaultGoal: [3, 5, 7].includes(Number(r?.vaultGoal)) ? Number(r.vaultGoal) : 3,
@@ -1038,9 +1039,12 @@ export class Room extends DurableObject<Env> {
     this.cpuSlots.clear();
     for (const p of setup.players) if (p.cpu) this.cpuSlots.set(p.slot, p.cpuLevel);
     if (setup.rules.mode === 'baseball') {
-      // 野球：赤・青の2チーム。人はサーバーに操作（投げる・振る・見送る）を知らせてくる
+      // 野球：赤・青の2チーム。先にチーム0が打つので、青が先攻（またはランダムで入れかえ）のときはチームの番号を入れかえる
+      // 人はサーバーに操作（投げる・振る・見送る）を知らせてくる
+      const bf = setup.rules.bbFirst ?? 'random';
+      const flip = bf === 'b' || (bf === 'random' && (setup.seed & 1) === 1);
       this.bb = new Baseball({
-        players: setup.players.map((p) => ({ slot: p.slot, name: p.name, charId: p.charId, costume: p.costume, cpu: p.cpu, level: p.cpuLevel || 5, team: (p.team ?? 0) % 2 })),
+        players: setup.players.map((p) => ({ slot: p.slot, name: p.name, charId: p.charId, costume: p.costume, cpu: p.cpu, level: p.cpuLevel || 5, team: ((p.team ?? 0) + (flip ? 1 : 0)) % 2, color: (p.team ?? 0) % 2 })),
         innings: setup.rules.innings ?? 2,
         seed: setup.seed,
       });

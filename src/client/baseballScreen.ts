@@ -18,7 +18,7 @@ export type BBPadState = 'select' | 'aim' | 'bat' | 'wait';
 
 /** 画面に出すときに呼ぶもの（音・終わったとき） */
 export interface BBHooks {
-  sound: (kind: 'pitch' | 'tick' | 'swing' | 'hit' | 'strike' | 'ball' | 'homer' | 'cheer' | 'out' | 'end') => void;
+  sound: (kind: 'pitch' | 'tick' | 'swing' | 'hit' | 'hitSweet' | 'strike' | 'ball' | 'homer' | 'homerSure' | 'score' | 'cheer' | 'out' | 'end') => void;
   onEnd: (g: Baseball, mySlot: number) => void;
   /** ボタンの名前を、投げる・打つに合わせて変える */
   /** 画面のボタンの出し方：select = 球種を選んでいる（A=決定）、aim = 狙って投げる（A=投げる・B=球種）、それ以外はボタンを出さない */
@@ -313,7 +313,7 @@ export class BaseballScreen {
     // 選手
     for (const p of setup.players) {
       const def = getCharacter(p.charId);
-      const model = new FighterModel(def, getCostume(p.costume, p.charId), TEAM_COLORS[p.team % 2]);
+      const model = new FighterModel(def, getCostume(p.costume, p.charId), TEAM_COLORS[(p.color ?? p.team) % 2]);
       model.showMarker = false;
       s.add(model.root);
       this.models.set(p.slot, { model, charId: p.charId });
@@ -335,6 +335,8 @@ export class BaseballScreen {
       <div class="bb-runlabel"></div>
       <div class="bb-auto"></div>
       <div class="bb-timing"></div>
+      <div class="bb-flash"></div>
+      <div class="bb-sure">ホームラン確定！</div>
       <div class="bb-msg"></div>
       <div class="bb-help"></div>`;
     uiRoot.appendChild(this.ui);
@@ -586,11 +588,25 @@ export class BaseballScreen {
         this.swingT = 0;
         this.hooks.sound('swing');
         break;
-      case 'contact':
-        this.hooks.sound('hit');
+      case 'contact': {
+        this.hooks.sound(e.sweet ? 'hitSweet' : 'hit');
         this.showSpeed();
         this.showTiming();
+        // ホームラン確定の演出：打った瞬間に分かる（金色の光・文字・軌跡）
+        if (this.game.play?.kind === 'homer') {
+          this.homerFx = this.game.play.id;
+          this.hooks.sound('homerSure');
+          const fl = this.ui.querySelector<HTMLElement>('.bb-flash')!;
+          fl.classList.remove('show');
+          void fl.offsetWidth;
+          fl.classList.add('show');
+          const t = this.ui.querySelector<HTMLElement>('.bb-sure')!;
+          t.classList.remove('show');
+          void t.offsetWidth;
+          t.classList.add('show');
+        }
         break;
+      }
       case 'call':
         if (e.c === 'whiff' || e.c === 'foul') this.showTiming();
         if (e.c !== 'foul') this.showSpeed();
@@ -605,7 +621,9 @@ export class BaseballScreen {
         const hit = e.r === 'single' || e.r === 'double' || e.r === 'triple' || e.r === 'homer' || e.r === 'walk' || e.r === 'hbp';
         const note = e.note ? `<small>${e.note}！</small>` : '';
         say(`${name}${e.r === 'homer' ? '！！' : hit ? '！' : ''}${note}${e.runs > 0 ? `<small>${e.runs}点！</small>` : ''}`, e.r === 'homer' ? 'homer' : hit ? 'hit' : 'out');
-        this.hooks.sound(e.r === 'homer' ? 'homer' : hit ? 'cheer' : 'out');
+        // ホームランは大きなファンファーレと花火、点が入ったら明るいファンファーレ
+        this.hooks.sound(e.r === 'homer' ? 'homer' : e.runs > 0 ? 'score' : hit ? 'cheer' : 'out');
+        if (e.r === 'homer') this.fireworks();
         break;
       }
       case 'skill': {
@@ -627,6 +645,47 @@ export class BaseballScreen {
         break;
       }
     }
+  }
+
+  /** ホームラン確定の演出中のプレー（金色の軌跡） */
+  private homerFx = -1;
+  /** 花火の粒 */
+  private sparks: { m: THREE.Mesh; v: THREE.Vector3; life: number }[] = [];
+  private sparkGeo: THREE.SphereGeometry | null = null;
+  /** ホームラン：球がスタンドに入った所で花火 */
+  private fireworks(): void {
+    if (!this.sparkGeo) {
+      this.sparkGeo = new THREE.SphereGeometry(0.35, 6, 4);
+      this.disposables.push(this.sparkGeo);
+    }
+    const cols = [0xffd23f, 0xff5a8a, 0x5ad8ff, 0x8aff5a, 0xffffff];
+    const b = this.game.hitBall;
+    for (let k = 0; k < 3; k++) {
+      const c = new THREE.Vector3(b.x + (k - 1) * 8, 18 + k * 4, b.z + 6);
+      for (let i = 0; i < 26; i++) {
+        const mat = new THREE.MeshBasicMaterial({ color: cols[(i + k) % cols.length], transparent: true });
+        const m = new THREE.Mesh(this.sparkGeo, mat);
+        m.position.copy(c);
+        const a = (i / 26) * Math.PI * 2;
+        const e = (Math.random() - 0.5) * 1.6;
+        const v = new THREE.Vector3(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e)).multiplyScalar(9 + Math.random() * 4);
+        this.scene.add(m);
+        this.sparks.push({ m, v, life: 1.6 + k * 0.25 });
+      }
+    }
+  }
+  private updateSparks(dt: number): void {
+    for (const sp of this.sparks) {
+      sp.life -= dt;
+      sp.v.y -= 6 * dt;
+      sp.m.position.addScaledVector(sp.v, dt);
+      (sp.m.material as THREE.MeshBasicMaterial).opacity = Math.max(0, Math.min(1, sp.life));
+    }
+    for (const sp of this.sparks.filter((x) => x.life <= 0)) {
+      this.scene.remove(sp.m);
+      (sp.m.material as THREE.Material).dispose();
+    }
+    this.sparks = this.sparks.filter((x) => x.life > 0);
   }
 
   /** 振ったタイミングの目安（打つ人だけ）：早い・やや早い・ジャスト・やや遅い・遅い */
@@ -669,6 +728,11 @@ export class BaseballScreen {
     return F * (u + BB_VIS_EASE * u * (1 - u));
   }
 
+  /** チームの表示色の番号（オンラインで先攻・後攻を入れかえたときもロビーの色） */
+  private teamColor(t: number): number {
+    return (this.game.teamPlayers(t)[0]?.color ?? t) % 2;
+  }
+
   /** 守備位置につくキャラ：守るチームのピッチャー以外の人から順に、足りなければ試合に出ていないキャラ */
   private fieldChars(): { charId: string; costume?: string; team: number }[] {
     const g = this.game;
@@ -696,7 +760,7 @@ export class BaseballScreen {
       this.scene.remove(cur.model.root);
       cur.model.dispose();
     }
-    const model = new FighterModel(getCharacter(charId), getCostume(costume, charId), TEAM_COLORS[team % 2]);
+    const model = new FighterModel(getCharacter(charId), getCostume(costume, charId), TEAM_COLORS[this.teamColor(team)]);
     model.showMarker = false;
     this.scene.add(model.root);
     this.extras.set(key, { model, charId, team });
@@ -905,13 +969,20 @@ export class BaseballScreen {
       }
     } else if (g.phase === 'hit') this.ball.rotateX(0.4 * dt * 60);
     // 残像：投げた球の通り道
-    if (g.phase === 'pitch' && g.windup <= 0) {
+    const goldTrail = (g.phase === 'hit' || g.phase === 'result') && this.homerFx >= 0 && g.play?.id === this.homerFx;
+    if ((g.phase === 'pitch' && g.windup <= 0) || goldTrail) {
       this.trailPos.unshift(this.ball.position.clone());
       if (this.trailPos.length > this.trail.length * 2) this.trailPos.length = this.trail.length * 2;
     } else if (g.phase !== 'call') this.trailPos = [];
+    for (const m of this.trail) {
+      const mat = m.material as THREE.MeshBasicMaterial;
+      mat.color.setHex(goldTrail ? 0xffd23f : 0xffffff);
+      m.scale.setScalar(goldTrail ? 5 : 1);
+    }
+    this.updateSparks(dt);
     this.trail.forEach((m, i) => {
       const p = this.trailPos[(i + 1) * 2];
-      m.visible = !!p && (g.phase === 'pitch' || g.phase === 'call') && !g.ballHidden;
+      m.visible = !!p && (g.phase === 'pitch' || g.phase === 'call' || goldTrail) && !g.ballHidden;
       if (p) m.position.copy(p);
     });
     if (this.speedT > 0) {
@@ -979,7 +1050,8 @@ export class BaseballScreen {
     let fov = 45;
     let pitcherCam = false;
     // 球を捕ったあと（ホームランはダイヤモンドを回るころ）は、内野全体を上から見て、走者がどこまで行くか分かるようにする
-    const diamond = !!pl && pl.kind !== 'foul' && g.playT >= (pl.kind === 'homer' ? pl.end + 40 : pl.tf + 8);
+    // ホームランは花火を見せてから
+    const diamond = !!pl && pl.kind !== 'foul' && g.playT >= (pl.kind === 'homer' ? pl.end + 130 : pl.tf + 8);
     if (diamond) {
       cp.set(0, 30, -20);
       look.set(0, 0, 17);
@@ -1160,7 +1232,7 @@ export class BaseballScreen {
     });
     const inn = this.ui.querySelector<HTMLElement>('.bb-inn')!;
     inn.textContent = `${g.inning}回${g.half === 0 ? '表' : '裏'}`;
-    const col = (t: number) => '#' + TEAM_COLORS[t].toString(16).padStart(6, '0');
+    const col = (t: number) => '#' + TEAM_COLORS[this.teamColor(t)].toString(16).padStart(6, '0');
     this.ui.querySelector<HTMLElement>('.bb-teams')!.innerHTML = [0, 1]
       .map((t) => `<div class="${g.half === t ? 'atbat' : ''}" style="--tc:${col(t)}"><span>${esc(names[t])}</span><b>${g.score[t]}</b></div>`)
       .join('');
@@ -1260,6 +1332,11 @@ export class BaseballScreen {
       e.model.dispose();
     }
     this.extras.clear();
+    for (const sp of this.sparks) {
+      this.scene.remove(sp.m);
+      (sp.m.material as THREE.Material).dispose();
+    }
+    this.sparks = [];
     for (const d of this.disposables) d.dispose();
     this.disposables = [];
     this.ui.remove();
