@@ -142,14 +142,14 @@ export const BB = {
   aimY1: 0.12,
   aimY2: 1.55,
   /** 球の速さ（1フレームに進む距離。速さ3のとき）と、1段階ごとの差。変化球は少し遅い */
-  pitchSpeed: 0.3,
+  pitchSpeed: 0.27,
   perSpeed: 0.025,
   breakSlow: 0.84,
   /** 変化球の曲がる量（ホームベースでのずれ。曲がり3のとき）と、1段階ごとの差 */
   brk: 0.18,
   perBrk: 0.02,
   /** 変化球が曲がり始める所（投げてからホームベースまでの割合）。手元で曲がるほど打ちにくい */
-  breakStart: 0.42,
+  breakStart: 0.3,
   /** 打つとき、球が来る所の予告を出し始める所（投げてからホームベースまでの割合） */
   arriveShow: 0.5,
   /** 予告をそれよりさらに早く出すフレーム数（0.5秒） */
@@ -354,6 +354,8 @@ export class Baseball {
   hitBall: Vec & { vx: number; vy: number; vz: number; landed: boolean; spray: number; launch: number; speed: number } = {
     x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, landed: false, spray: 0, launch: 0, speed: 0,
   };
+  /** 直前に振ったタイミングのずれ（フレーム。マイナス = 早い。振らなければ null）：「やや早い」などの表示用 */
+  lastDiff: number | null = null;
   /** 直前の結果（表示用） */
   lastCall: BBCall | null = null;
   lastResult: BBResult | null = null;
@@ -809,6 +811,7 @@ export class Baseball {
     this.swingAt = -1;
     this.swingReq = -1;
     this.takeReq = -1;
+    this.lastDiff = null;
     this.pitchNo++;
     this.play = null;
     this.phase = 'pitch';
@@ -830,6 +833,7 @@ export class Baseball {
       return;
     }
     const diff = this.swingAt + BB.swingDelay - this.pitchF; // マイナス = 早い
+    this.lastDiff = diff;
     // バット：横長のだ円。真ん中（芯）に近いほど強い当たり
     const bs = this.batSkill;
     const r = (BB.meetR + (s.meet - 3) * BB.perMeet) * (bs === 'wall' ? 1.5 : 1);
@@ -1222,7 +1226,8 @@ export function pitchSpeedOf(kind: PitchKind, speed: number): number {
 
 /** 球速の表示（km/h）。実際の速さは遊びやすく遅めにしているので、見た目の数字に直す */
 export function pitchKmh(speedPerFrame: number): number {
-  return Math.round(60 + speedPerFrame * 300);
+  // 表示の数字は、速さ3のストレートが150km/hになるように（球の速さを変えても表示はそろえる）
+  return Math.round(60 + (speedPerFrame / BB.pitchSpeed) * 90);
 }
 
 /** ストライクゾーンからどれだけ外れているか（メートル。中なら 0） */

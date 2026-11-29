@@ -7056,3 +7056,30 @@ table.rec td:first-child {
 .bb-help.gone {
   opacity: 0;
 }
+/* 野球：振ったタイミングの目安 */
+.bb-timing {
+  position: absolute;
+  left: 50%;
+  top: 60%;
+  transform: translateX(-50%);
+  display: none;
+  padding: 3px 16px;
+  border-radius: 999px;
+  background: rgba(16, 20, 40, 0.85);
+  font-size: 16px;
+  font-weight: 900;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.bb-timing.show {
+  display: block;
+}
+.bb-timing.just {
+  color: #5dff8a;
+}
+.bb-timing.near {
+  color: #ffd23f;
+}
+.bb-timing.off {
+  color: #ff8a5a;
+}

@@ -334,6 +334,7 @@ export class BaseballScreen {
       <div class="bb-rep"></div>
       <div class="bb-runlabel"></div>
       <div class="bb-auto"></div>
+      <div class="bb-timing"></div>
       <div class="bb-msg"></div>
       <div class="bb-help"></div>`;
     uiRoot.appendChild(this.ui);
@@ -588,8 +589,10 @@ export class BaseballScreen {
       case 'contact':
         this.hooks.sound('hit');
         this.showSpeed();
+        this.showTiming();
         break;
       case 'call':
+        if (e.c === 'whiff' || e.c === 'foul') this.showTiming();
         if (e.c !== 'foul') this.showSpeed();
         if (e.c === 'strike') say('ストライク！', 'strike');
         else if (e.c === 'ball') say('ボール', 'ball');
@@ -625,6 +628,20 @@ export class BaseballScreen {
       }
     }
   }
+
+  /** 振ったタイミングの目安（打つ人だけ）：早い・やや早い・ジャスト・やや遅い・遅い */
+  private showTiming(): void {
+    const g = this.game;
+    const d = g.lastDiff;
+    if (d === null || g.batter.slot !== this.mySlot) return;
+    const [text, cls] = Math.abs(d) <= 1 ? ['ジャスト！', 'just'] : d < -4 ? ['早い', 'off'] : d < 0 ? ['やや早い', 'near'] : d > 4 ? ['遅い', 'off'] : ['やや遅い', 'near'];
+    const el = this.ui.querySelector<HTMLElement>('.bb-timing')!;
+    el.textContent = text;
+    el.className = `bb-timing show ${cls}`;
+    window.clearTimeout(this.timingTimer);
+    this.timingTimer = window.setTimeout(() => el.classList.remove('show'), 1400);
+  }
+  private timingTimer = 0;
 
   /** 球速と球種（投げた球がホームベースに来たあとに出す） */
   private showSpeed(): void {
