@@ -22,6 +22,7 @@ import {
   type ServerMsg,
 } from '../../src/shared/protocol';
 import { LAG_COMP_MAX, Sim } from '../../src/shared/sim';
+import { Baseball, BBCpu, PITCH_KINDS, type BBEvent, type PitchKind } from '../../src/shared/baseball';
 import { isFriendHash, PIC_STAMP_COUNT } from '../../src/shared/social';
 import { MAX_BYTES, makeTransferCode, normalizeTransferCode, TransferBox } from './transfer';
 import { RANDOM_STAGE, resolveStage, STAGES } from '../../src/shared/stages';
@@ -182,6 +183,8 @@ const QUEUE_SOFT = 6;
 /** これより長くなったら（通信が長く止まった等）、一気に QUEUE_SOFT まで捨てる */
 const QUEUE_HARD = 40;
 const SNAP_EVERY = 2; // 60fps のうち 2 フレームに 1 回送る = 30回/秒
+/** 野球の状態を送る間隔（3 フレームに 1 回 = 20回/秒。端末は間を自分で進める） */
+const BB_SNAP_EVERY = 3;
 /** 端末が相手の表示をなめらかにするために遅らせている時間（ms。src/client/net.ts の INTERP_DELAY と同じ） */
 const CLIENT_INTERP_MS = 80;
 /** 通信が切れてから、同じ枠に戻れる時間（ms） */
@@ -228,6 +231,14 @@ export class Room extends DurableObject<Env> {
   private lastStamp = new Map<number, number>();
   private lobby: StoredLobby | null = null;
   private sim: Sim | null = null;
+  /** 野球の試合（野球のときは sim の代わりにこれが動く） */
+  private bb: Baseball | null = null;
+  private bbCpu: BBCpu | null = null;
+  private bbEvents: BBEvent[] = [];
+  /** 試合中（ふつうの対戦・野球） */
+  private get playing(): boolean {
+    return !!this.sim || !!this.bb;
+  }
   private cpu: CpuController | null = null;
   private cpuSlots = new Map<number, number>(); // slot -> level
   /** 選手ごとの入力の待ち行列（1フレームに1つずつ使う） */
@@ -392,11 +403,11 @@ export class Room extends DurableObject<Env> {
     const l = this.lobby!;
     const connected = this.connectedSlots();
     const players: LobbyPlayer[] = l.humans.map((h) => ({ slot: h.slot, name: h.name, charId: h.charId, costume: h.costume, cpu: false, cpuLevel: 0, connected: connected.has(h.slot), team: h.team ?? h.slot % 2, ready: h.slot === l.hostSlot || !!h.ready, ...(h.fh ? { fh: h.fh } : {}) }));
-    if (this.sim) {
+    if (this.playing && this.setup) {
       for (const [slot, level] of this.cpuSlots) {
         if (players.some((p) => p.slot === slot)) continue;
-        const f = this.sim.fighter(slot);
-        players.push({ slot, name: `CPU ${level}`, charId: f?.def.id ?? 'mira', cpu: true, cpuLevel: level, connected: true, team: this.sim.setup.players.find((p) => p.slot === slot)?.team ?? 0 });
+        const sp = this.setup.players.find((p) => p.slot === slot);
+        players.push({ slot, name: `CPU ${level}`, charId: this.sim?.fighter(slot)?.def.id ?? sp?.charId ?? 'mira', cpu: true, cpuLevel: level, connected: true, team: sp?.team ?? 0 });
       }
     } else {
       const used = new Set(players.map((p) => p.slot));
@@ -411,7 +422,7 @@ export class Room extends DurableObject<Env> {
     // CPU はキャラで見分けられる名前に（「CPU 配信者」など）
     nameCpus(players);
     const tour: TourInfo | undefined = l.tour ? { ...l.tour, nextIn: !this.sim && this.tourNextAt ? Math.max(0, this.tourNextAt - Date.now()) : 0, ...this.tourVotes() } : undefined;
-    return { code: l.code, hostSlot: l.hostSlot, players, rules: l.rules, stageId: l.stageId, inMatch: !!this.sim || !!this.rouletteSetup, spectators: this.spectatorCount(), watchers: this.watcherNames(), again: l.again ?? [], tourOn: !!l.tourOn, tourThird: l.tourThird !== false, dropOn: l.dropOn !== false, ...(tour ? { tour } : {}) };
+    return { code: l.code, hostSlot: l.hostSlot, players, rules: l.rules, stageId: l.stageId, inMatch: this.playing || !!this.rouletteSetup, spectators: this.spectatorCount(), watchers: this.watcherNames(), again: l.again ?? [], tourOn: !!l.tourOn, tourThird: l.tourThird !== false, dropOn: l.dropOn !== false, ...(tour ? { tour } : {}) };
   }
 
   private pushLobby(): void {
@@ -463,21 +474,24 @@ export class Room extends DurableObject<Env> {
             }
           }
           connected.delete(h.slot);
-          if (this.sim) this.queues.delete(h.slot);
+          if (this.playing) this.queues.delete(h.slot);
         }
         // 対戦中は、試合が終わるまでいつでも戻れる（アプリを閉じた・自分で抜けた人も）
-        if (h && !connected.has(h.slot) && (h.goneAt === 0 || !!this.sim || Date.now() - h.goneAt < REJOIN_GRACE)) {
+        if (h && !connected.has(h.slot) && (h.goneAt === 0 || !!this.playing || Date.now() - h.goneAt < REJOIN_GRACE)) {
           h.goneAt = 0;
           ws.serializeAttachment({ slot: h.slot, code: this.lobby.code });
-          if (this.sim) {
+          if (this.playing) {
             // CPU が代わりに動かしていたのをやめ、入力の番号を最初から数え直す
-            if (this.setup?.players.some((p) => p.slot === h.slot && !p.cpu)) this.cpuSlots.delete(h.slot);
+            if (this.setup?.players.some((p) => p.slot === h.slot && !p.cpu)) {
+              this.cpuSlots.delete(h.slot);
+              this.bb?.remote.add(h.slot);
+            }
             this.queues.delete(h.slot);
           }
           await this.save();
           this.send(ws, { t: 'welcome', slot: h.slot, token: h.token });
           this.send(ws, { t: 'lobby', lobby: this.lobbyInfo() });
-          if (this.sim && this.setup) this.send(ws, { t: 'start', setup: this.setup });
+          if (this.playing && this.setup) this.send(ws, { t: 'start', setup: this.setup });
           this.pushLobby();
           this.broadcastExcept(ws, { t: 'notice', msg: `${h.name} さんが戻ってきました` });
           return;
@@ -500,7 +514,7 @@ export class Room extends DurableObject<Env> {
         ws.serializeAttachment({ slot: SPECTATOR, code: this.lobby.code, name: sanitizeName(msg.name), sid: this.nextSid++ });
         this.send(ws, { t: 'welcome', slot: -1, token: '' });
         this.send(ws, { t: 'lobby', lobby: this.lobbyInfo() });
-        if (this.sim && this.setup) this.send(ws, { t: 'start', setup: this.setup });
+        if (this.playing && this.setup) this.send(ws, { t: 'start', setup: this.setup });
         if (this.predicts.size) this.send(ws, { t: 'predicts', list: [...this.predicts.values()] });
         this.pushLobby();
         return;
@@ -533,7 +547,7 @@ export class Room extends DurableObject<Env> {
         this.clearTourTimer();
       }
       const l = this.lobby!;
-      if (this.sim) {
+      if (this.playing) {
         this.send(ws, { t: 'error', code: 'inmatch', msg: '対戦中です。終わるまで待ってください。' });
         return ws.close(1000, 'inmatch');
       }
@@ -616,6 +630,25 @@ export class Room extends DurableObject<Env> {
     const l = this.lobby;
 
     switch (msg.t) {
+      case 'bb': {
+        const g = this.bb;
+        if (!g || this.cpuSlots.has(slot)) return;
+        const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+        if (msg.k === 'throw') {
+          const kind = PITCH_KINDS.find((k) => k === msg.kind) as PitchKind | undefined;
+          g.requestThrow(slot, num(msg.x), num(msg.y), kind, typeof msg.skill === 'boolean' ? msg.skill : undefined);
+        } else if (msg.k === 'swing') {
+          const at = num(msg.at);
+          const x = num(msg.x);
+          const y = num(msg.y);
+          if (at !== undefined && x !== undefined && y !== undefined) g.remoteSwing(slot, at, x, y);
+        } else if (msg.k === 'take') g.remoteTake(slot);
+        else if (msg.k === 'bskill') g.useBatSkill(slot);
+        // 固有技を使った知らせは、次に送る状態といっしょに届ける
+        if (g.events.length) this.bbEvents.push(...g.events);
+        g.events = [];
+        return;
+      }
       case 'in': {
         if (!this.sim || !Array.isArray(msg.i)) return;
         const q = this.queue(slot);
@@ -639,7 +672,7 @@ export class Room extends DurableObject<Env> {
         return;
       }
       case 'char': {
-        if (this.sim) return;
+        if (this.playing) return;
         const h = l.humans.find((x) => x.slot === slot);
         if (h && validChar(msg.charId)) {
           h.charId = msg.charId;
@@ -650,7 +683,7 @@ export class Room extends DurableObject<Env> {
         return this.pushLobby();
       }
       case 'team': {
-        if (this.sim) return;
+        if (this.playing) return;
         const team = validTeam(msg.team);
         if (team === undefined) return;
         const target = typeof msg.slot === 'number' ? msg.slot : slot;
@@ -662,10 +695,11 @@ export class Room extends DurableObject<Env> {
         return this.pushLobby();
       }
       case 'config': {
-        if (this.sim || slot !== l.hostSlot) return;
+        if (this.playing || slot !== l.hostSlot) return;
         const r = msg.rules;
         l.rules = {
-          mode: (['time', 'stamina', 'area', 'ball', 'crown', 'vault', 'bounty', 'coins'] as const).find((m) => m === r?.mode) ?? 'stock',
+          mode: (['time', 'stamina', 'area', 'ball', 'crown', 'vault', 'bounty', 'coins', 'baseball'] as const).find((m) => m === r?.mode) ?? 'stock',
+          innings: [1, 2, 3, 5].includes(Number(r?.innings)) ? Number(r.innings) : 2,
           crownGoal: [20, 30, 45].includes(Number(r?.crownGoal)) ? Number(r.crownGoal) : 30,
           vaultHp: [250, 400, 600].includes(Number(r?.vaultHp)) ? Number(r.vaultHp) : 400,
           vaultGoal: [3, 5, 7].includes(Number(r?.vaultGoal)) ? Number(r.vaultGoal) : 3,
@@ -691,7 +725,8 @@ export class Room extends DurableObject<Env> {
         // CPUのキャラ（おまかせ＝試合ごとにランダム）
         if (Array.isArray(msg.cpuChars)) l.cpuChars = msg.cpuChars.slice(0, MAX_PLAYERS).map((c) => (validChar(c) ? c : RANDOM_CHAR));
         // トーナメントをやめたら、進行中のものも終わりにする
-        l.tourOn = msg.tour === true;
+        // 野球はトーナメントにしない（チームで戦うので）
+        l.tourOn = msg.tour === true && l.rules.mode !== 'baseball';
         // 3位決定戦（初期は「あり」）。次に始めるトーナメントから
         l.tourThird = msg.tourThird !== false;
         // 乱入アイテム（初期は「あり」）
@@ -704,7 +739,7 @@ export class Room extends DurableObject<Env> {
         return this.pushLobby();
       }
       case 'start': {
-        if (this.sim || slot !== l.hostSlot) return;
+        if (this.playing || slot !== l.hostSlot) return;
         // つながっている人（ホスト以外）が全員「準備OK」を押していないと始められない
         const conn = this.connectedSlots();
         if (l.humans.some((h) => h.slot !== l.hostSlot && conn.has(h.slot) && !h.ready)) return;
@@ -715,7 +750,7 @@ export class Room extends DurableObject<Env> {
       }
       case 'ready': {
         // ロビーの「準備OK」（対戦中は変えない）
-        if (this.sim) return;
+        if (this.playing) return;
         const h = l.humans.find((x) => x.slot === slot);
         if (!h) return;
         h.ready = !!msg.on;
@@ -725,7 +760,7 @@ export class Room extends DurableObject<Env> {
       }
       case 'autoteam': {
         // チームをおまかせで分ける：ホストだけ。人もCPUも混ぜてシャッフルし、赤・青に同じ人数ずつ（奇数なら1人差）
-        if (this.sim || this.rouletteSetup || slot !== l.hostSlot || !l.rules.teams) return;
+        if (this.playing || this.rouletteSetup || slot !== l.hostSlot || !l.rules.teams) return;
         const all = this.lobbyInfo().players.map((p) => p.slot);
         for (let i = all.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1));
@@ -743,7 +778,7 @@ export class Room extends DurableObject<Env> {
       }
       case 'kick': {
         // ホストが、ほかの人をルームから外す（対戦していないときだけ）
-        if (this.sim || this.rouletteSetup || slot !== l.hostSlot) return;
+        if (this.playing || this.rouletteSetup || slot !== l.hostSlot) return;
         const target = Number(msg.slot) | 0;
         const h = l.humans.find((x) => x.slot === target);
         if (!h || target === slot) return;
@@ -761,7 +796,7 @@ export class Room extends DurableObject<Env> {
       }
       case 'host': {
         // ホストを譲る：ホストだけが、対戦していないときに、つながっているほかの人へ
-        if (this.sim || this.rouletteSetup || slot !== l.hostSlot) return;
+        if (this.playing || this.rouletteSetup || slot !== l.hostSlot) return;
         const target = Number(msg.slot) | 0;
         const to = l.humans.find((x) => x.slot === target);
         if (!to || target === slot || !this.connectedSlots().has(target)) return;
@@ -773,7 +808,7 @@ export class Room extends DurableObject<Env> {
       }
       case 'again': {
         // 結果画面の「もう1戦したい」。つながっている人が全員押したら、ホストを待たずに再戦する
-        if (this.sim) return;
+        if (this.playing) return;
         const set = new Set(l.again ?? []);
         if (msg.on) set.add(slot);
         else set.delete(slot);
@@ -827,15 +862,16 @@ export class Room extends DurableObject<Env> {
     if (!l) return;
     const connected = this.connectedSlots();
     connected.delete(slot);
-    if (this.sim) {
+    if (this.playing) {
       // 対戦中に抜けた人は CPU が代わりに操作する（戻ってきたら本人に戻す）
       const lv = Math.max(3, l.cpuLevel);
       this.cpuSlots.set(slot, lv);
+      this.bb?.remote.delete(slot);
       this.queues.delete(slot);
     }
     const h = l.humans.find((x) => x.slot === slot);
     if (voluntary || !h) {
-      if (!this.sim) l.humans = l.humans.filter((x) => x.slot !== slot);
+      if (!this.playing) l.humans = l.humans.filter((x) => x.slot !== slot);
       // 対戦中に自分で抜けた人も、試合が終わるまでは戻れる（CPU が代わりに操作する）
       else if (h) h.goneAt = Date.now();
     } else {
@@ -844,7 +880,7 @@ export class Room extends DurableObject<Env> {
     // ほかの人に知らせる
     if (h) {
       const what = voluntary ? '抜けました' : '通信が切れました';
-      this.broadcast({ t: 'notice', msg: `${h.name} さんが${what}${this.sim ? '（戻るまで CPU が代わりに操作します）' : ''}` });
+      this.broadcast({ t: 'notice', msg: `${h.name} さんが${what}${this.playing ? '（戻るまで CPU が代わりに操作します）' : ''}` });
     }
     const remaining = l.humans.filter((x) => connected.has(x.slot));
     if (remaining.length === 0) {
@@ -862,9 +898,9 @@ export class Room extends DurableObject<Env> {
       return;
     }
     if (!connected.has(l.hostSlot)) l.hostSlot = remaining[0].slot;
-    if (!this.sim) l.cpuCount = Math.min(l.cpuCount, MAX_PLAYERS - l.humans.length);
+    if (!this.playing) l.cpuCount = Math.min(l.cpuCount, MAX_PLAYERS - l.humans.length);
     // トーナメントの合間：抜けた人を除いて全員が予想し終えていれば、少しして始める
-    if (!this.sim && l.tourOn && l.tour && l.tour.champion < 0) this.planTourNext();
+    if (!this.playing && l.tourOn && l.tour && l.tour.champion < 0) this.planTourNext();
     await this.save();
     this.pushLobby();
   }
@@ -941,7 +977,7 @@ export class Room extends DurableObject<Env> {
   /** ロビーの設定（ステージ・ルール・CPU）で試合を始める。始められたら true */
   private startFromLobby(): boolean {
     const l = this.lobby;
-    if (!l || this.sim || this.rouletteSetup) return false;
+    if (!l || this.playing || this.rouletteSetup) return false;
     if (l.tourOn) return this.startTour();
     const info = this.lobbyInfo();
     const players = info.players.filter((p) => p.cpu || p.connected);
@@ -971,7 +1007,7 @@ export class Room extends DurableObject<Env> {
 
   /** ステージおまかせなら、先にルーレットを見せてから試合を始める */
   private startWithRoulette(setup: MatchSetup): void {
-    if (this.lobby?.stageId !== RANDOM_STAGE) return this.startMatch(setup);
+    if (this.lobby?.stageId !== RANDOM_STAGE || setup.rules.mode === 'baseball') return this.startMatch(setup);
     this.rouletteSetup = setup;
     if (this.lobby) {
       this.lobby.again = [];
@@ -981,7 +1017,7 @@ export class Room extends DurableObject<Env> {
     setTimeout(() => {
       if (this.rouletteSetup !== setup) return;
       this.rouletteSetup = null;
-      if (!this.sim && this.lobby && this.connectedSlots().size > 0) this.startMatch(setup);
+      if (!this.playing && this.lobby && this.connectedSlots().size > 0) this.startMatch(setup);
     }, ROULETTE_WAIT_MS);
   }
 
@@ -999,10 +1035,25 @@ export class Room extends DurableObject<Env> {
     // トーナメントの合間にした予想は、この試合の選手を選んでいれば引き継ぐ
     const inMatch = new Set(setup.players.map((p) => p.slot));
     for (const [k, v] of this.predicts) if (!inMatch.has(v.p) || (k.startsWith('h') && inMatch.has(Number(k.slice(1))))) this.predicts.delete(k);
-    this.sim = new Sim(setup);
-    this.cpu = new CpuController(setup.seed);
     this.cpuSlots.clear();
     for (const p of setup.players) if (p.cpu) this.cpuSlots.set(p.slot, p.cpuLevel);
+    if (setup.rules.mode === 'baseball') {
+      // 野球：赤・青の2チーム。人はサーバーに操作（投げる・振る・見送る）を知らせてくる
+      this.bb = new Baseball({
+        players: setup.players.map((p) => ({ slot: p.slot, name: p.name, charId: p.charId, costume: p.costume, cpu: p.cpu, level: p.cpuLevel || 5, team: (p.team ?? 0) % 2 })),
+        innings: setup.rules.innings ?? 2,
+        seed: setup.seed,
+      });
+      for (const p of setup.players) if (!p.cpu) this.bb.remote.add(p.slot);
+      this.bbCpu = new BBCpu(setup.seed);
+      this.bbEvents = [];
+      this.broadcast({ t: 'start', setup });
+      this.lastTick = Date.now();
+      this.loop = setInterval(() => this.tickBaseball(), TICK_MS);
+      return;
+    }
+    this.sim = new Sim(setup);
+    this.cpu = new CpuController(setup.seed);
     this.queues.clear();
     this.eventBuf = [];
     this.broadcast({ t: 'start', setup });
@@ -1115,9 +1166,49 @@ export class Room extends DurableObject<Env> {
     if (this.loop) clearInterval(this.loop);
     this.loop = null;
     this.sim = null;
+    this.bb = null;
+    this.bbCpu = null;
     this.setup = null;
     this.cpu = null;
     this.cpuSlots.clear();
+  }
+
+  /** 野球の試合を進める。CPU（抜けた人の代わりも）は CPU が操作し、人は届いた操作で動く */
+  private tickBaseball(): void {
+    const g = this.bb;
+    if (!g) return;
+    const now = Date.now();
+    let steps = Math.floor((now - this.lastTick) / TICK_MS);
+    if (steps <= 0) return;
+    if (steps > 6) {
+      steps = 6;
+      this.lastTick = now;
+    } else this.lastTick += steps * TICK_MS;
+    for (let i = 0; i < steps; i++) {
+      const inputs = new Map<number, InputState>();
+      for (const slot of this.cpuSlots.keys()) inputs.set(slot, this.bbCpu!.think(g, slot));
+      g.step(inputs);
+      if (g.events.length) this.bbEvents.push(...g.events);
+      g.events = [];
+      if (g.frame % BB_SNAP_EVERY === 0 || g.finished) {
+        this.broadcast({ t: 'bbsnap', s: g.snapshot(), ev: this.bbEvents });
+        this.bbEvents = [];
+      }
+      if (g.finished) {
+        // 勝ったチームの人が1位（引き分けは全員1位）
+        const w = g.winner;
+        const results = g.setup.players.map((p) => ({ slot: p.slot, rank: w < 0 || p.team === w ? 1 : 2, kos: 0, falls: 0, score: g.score[p.team] }));
+        this.stopMatch();
+        this.broadcast({ t: 'end', results });
+        if (this.lobby) {
+          const connected = this.connectedSlots();
+          this.lobby.humans = this.lobby.humans.filter((h) => connected.has(h.slot) || (h.goneAt > 0 && Date.now() - h.goneAt < REJOIN_GRACE));
+          this.ctx.waitUntil(this.save());
+        }
+        this.pushLobby();
+        return;
+      }
+    }
   }
 
   private tick(): void {

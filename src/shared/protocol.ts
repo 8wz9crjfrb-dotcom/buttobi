@@ -13,7 +13,7 @@ import {
 } from './types';
 import type { TourMatch } from './tournament';
 
-export const PROTOCOL_VERSION = 65;
+export const PROTOCOL_VERSION = 66;
 
 /** 勝敗予想：試合が始まってから予想できる時間（フレーム。カウントダウンを含む） */
 export const PREDICT_FRAMES = COUNTDOWN_FRAMES + 300;
@@ -138,6 +138,11 @@ export type ClientMsg =
   /** 入力。s = 最初の入力の通し番号、i = 1フレームごとの [mx, my, ボタン] */
   | { t: 'in'; s: number; i: [number, number, number][] }
   | { t: 'ping'; c: number; r?: number }
+  /**
+   * 野球の操作：throw = 投げる（狙い x,y・球種 kind・固有球 skill）、swing = 振った（at = 投げてからのフレーム、x,y = バット）、
+   * take = 見送った、bskill = バッターの固有技
+   */
+  | { t: 'bb'; k: 'throw' | 'swing' | 'take' | 'bskill'; x?: number; y?: number; at?: number; kind?: string; skill?: boolean }
   | { t: 'leave' };
 
 /** サーバー → 端末 */
@@ -154,6 +159,8 @@ export type ServerMsg =
    */
   | { t: 'snap'; s: EncodedState; me?: { a: number; st: FighterSnapshot; d?: 1; u?: string[] } }
   | { t: 'end'; results: ResultEntry[] }
+  /** 野球の状態（s）と、前に送ってからの出来事（ev） */
+  | { t: 'bbsnap'; s: Record<string, unknown>; ev: unknown[] }
   /** ほかの人のお知らせ（抜けた・通信が切れた・戻ってきた） */
   | { t: 'notice'; msg: string }
   /** だれかが送ったスタンプ */

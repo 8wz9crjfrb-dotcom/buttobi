@@ -23,6 +23,8 @@ export interface BBHooks {
   /** ボタンの名前を、投げる・打つに合わせて変える */
   /** 画面のボタンの出し方：select = 球種を選んでいる（A=決定）、aim = 狙って投げる（A=投げる・B=球種）、それ以外はボタンを出さない */
   setPad: (state: BBPadState) => void;
+  /** オンライン：操作をサーバーに知らせる（あるときはオンライン。試合はサーバーが進める） */
+  send?: (m: { k: 'throw' | 'swing' | 'take' | 'bskill'; x?: number; y?: number; at?: number; kind?: string; skill?: boolean }) => void;
 }
 
 const FIELD_GREEN = 0x4caf50;
@@ -345,6 +347,11 @@ export class BaseballScreen {
     this.ui.querySelector('.bb-bskill')!.addEventListener('pointerdown', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
+      // オンラインはサーバーに知らせる（使ったことは、サーバーから届く状態で分かる）
+      if (this.hooks.send) {
+        if (this.game.canBatSkill(this.mySlot)) this.hooks.send({ k: 'bskill' });
+        return;
+      }
       this.game.useBatSkill(this.mySlot);
       for (const e of this.game.events) if (e.k === 'skill') this.onEvent(e);
       this.game.events = [];
@@ -376,7 +383,7 @@ export class BaseballScreen {
     const up = (ev: PointerEvent) => {
       if (ev.pointerId !== pid) return;
       pid = -1;
-      this.game.requestSwing(this.mySlot);
+      this.swing();
     };
     drag.addEventListener('pointerup', up);
     drag.addEventListener('pointercancel', (ev) => {
@@ -430,55 +437,110 @@ export class BaseballScreen {
     return this.role === 'none' && (this.myTeam < 0 || this.game.half === this.myTeam);
   }
 
+  /** 振る（オンラインは端末で振った時を記録してサーバーに知らせる） */
+  private swing(): void {
+    const g = this.game;
+    if (!this.hooks.send) {
+      g.requestSwing(this.mySlot);
+      return;
+    }
+    const at = g.localSwing(this.mySlot);
+    if (at < 0) return;
+    this.hooks.send({ k: 'swing', at, x: g.cursor.x, y: g.cursor.y });
+    this.onEvent({ k: 'swing' });
+  }
+
+  /** オンライン：サーバーから届いた状態（届いた順に、次のフレームで使う） */
+  private snaps: { s: Record<string, unknown>; ev: unknown[] }[] = [];
+  pushSnap(s: Record<string, unknown>, ev: unknown[]): void {
+    this.snaps.push({ s, ev });
+  }
+  private sentThrow = -1;
+  private sentTake = -1;
+  private prevBatA = false;
+
+  /** 自分の操作を、球種選択（スティック・A・B）を済ませた形にする */
+  private myInput(my: InputState): InputState {
+    const g = this.game;
+    // バッター視点（ホーム側から外野を見る）では、画面の右が x のマイナス側なので、左右を逆にする
+    let mine = this.role === 'bat' ? { ...my, mx: -my.mx } : my;
+    if (this.role !== 'pitch') return mine;
+    // B は「球種選択」を開く。選んでいる間は投げない・狙いも動かない
+    const b = (my.buttons & BTN_B) !== 0;
+    const a = (my.buttons & BTN_A) !== 0;
+    const before = g.phase === 'ready' || g.phase === 'aim';
+    if (b && !this.prevB && before) this.selecting = !this.selecting;
+    if (this.selecting && before) {
+      // スティックを倒した向きの球種を選ぶ（球種は曲がる向きに並んでいる）。スティックを戻すか A で決定
+      const mag = Math.hypot(my.mx, my.my);
+      if (mag > 0.55) {
+        const k = this.stickPitch(my.mx / mag, my.my / mag);
+        if (k) {
+          if (k !== g.choice) this.hooks.sound('tick');
+          g.choosePitch(this.mySlot, k);
+          this.stickPicked = true;
+        }
+      } else if (mag < 0.25 && this.stickPicked) {
+        this.stickPicked = false;
+        this.selecting = false;
+        this.holdA = a;
+      }
+      if (a && !this.prevA) {
+        this.selecting = false;
+        this.stickPicked = false;
+        this.holdA = true;
+      }
+    }
+    if (!a) this.holdA = false;
+    this.prevB = b;
+    this.prevA = a;
+    mine = this.selecting ? { mx: 0, my: 0, buttons: 0 } : { ...mine, buttons: mine.buttons & ~BTN_B & (this.holdA ? ~BTN_A : ~0) };
+    return mine;
+  }
+
   /** 1コマ進めて描く準備をする。my = 自分の操作 */
   frame(dt: number, my: InputState): void {
     this.time += dt;
     this.acc += dt;
     let steps = 0;
-    if (this.paused) this.acc = 0;
+    const online = !!this.hooks.send;
+    if (this.paused && !online) this.acc = 0;
+    // オンライン：届いた状態を表示用コピーに重ね、出来事を出す（自分の振りは、もう出しているので出さない）
+    if (online) {
+      for (const sn of this.snaps) {
+        const wasBatter = this.game.batter.slot === this.mySlot;
+        this.game.applySnap(sn.s, this.mySlot);
+        for (const e of sn.ev as Baseball['events']) if (!(e.k === 'swing' && wasBatter)) this.onEvent(e);
+      }
+      this.snaps = [];
+    }
     while (this.acc >= 1 / 60 && steps < 4) {
       this.acc -= 1 / 60;
       steps++;
       const g = this.game;
+      const mine = this.myInput(my);
+      if (online) {
+        g.stepMirror(this.mySlot, mine);
+        const send = this.hooks.send!;
+        // ピッチャー：A で投げる（狙い・球種・固有球をいっしょに送る）
+        const a = (mine.buttons & BTN_A) !== 0;
+        if (this.role === 'pitch' && g.phase === 'aim' && a && !this.prevBatA && this.sentThrow !== g.pitchNo) {
+          this.sentThrow = g.pitchNo;
+          send({ k: 'throw', x: g.aim.x, y: g.aim.y, kind: g.choice, skill: g.choiceSkill });
+        }
+        // バッター：A（キーボード・コントローラー）で振る。振らずに球が過ぎたら「見送った」と知らせる
+        if (this.role === 'bat' && a && !this.prevBatA) this.swing();
+        if (this.role === 'bat' && g.phase === 'pitch' && g.windup <= 0 && g.swingAt < 0 && g.pitchT >= g.pitchF + BB.timingWin - BB.swingDelay && this.sentTake !== g.pitchNo) {
+          this.sentTake = g.pitchNo;
+          send({ k: 'take' });
+        }
+        this.prevBatA = a;
+        continue;
+      }
       const inputs = new Map<number, InputState>();
       for (const p of g.setup.players) {
-        if (p.slot === this.mySlot) {
-          // バッター視点（ホーム側から外野を見る）では、画面の右が x のマイナス側なので、左右を逆にする
-          let mine = this.role === 'bat' ? { ...my, mx: -my.mx } : my;
-          if (this.role === 'pitch') {
-            // B は「球種選択」を開く。選んでいる間は投げない・狙いも動かない
-            const b = (my.buttons & BTN_B) !== 0;
-            const a = (my.buttons & BTN_A) !== 0;
-            const before = g.phase === 'ready' || g.phase === 'aim';
-            if (b && !this.prevB && before) this.selecting = !this.selecting;
-            if (this.selecting && before) {
-              // スティックを倒した向きの球種を選ぶ（球種は曲がる向きに並んでいる）。スティックを戻すか A で決定
-              const mag = Math.hypot(my.mx, my.my);
-              if (mag > 0.55) {
-                const k = this.stickPitch(my.mx / mag, my.my / mag);
-                if (k) {
-                  if (k !== g.choice) this.hooks.sound('tick');
-                  g.choosePitch(this.mySlot, k);
-                  this.stickPicked = true;
-                }
-              } else if (mag < 0.25 && this.stickPicked) {
-                this.stickPicked = false;
-                this.selecting = false;
-                this.holdA = a;
-              }
-              if (a && !this.prevA) {
-                this.selecting = false;
-                this.stickPicked = false;
-                this.holdA = true;
-              }
-            }
-            if (!a) this.holdA = false;
-            this.prevB = b;
-            this.prevA = a;
-            mine = this.selecting ? { mx: 0, my: 0, buttons: 0 } : { ...mine, buttons: mine.buttons & ~BTN_B & (this.holdA ? ~BTN_A : ~0) };
-          }
-          inputs.set(p.slot, mine);
-        } else if (p.cpu) inputs.set(p.slot, this.cpu.think(g, p.slot));
+        if (p.slot === this.mySlot) inputs.set(p.slot, mine);
+        else if (p.cpu) inputs.set(p.slot, this.cpu.think(g, p.slot));
       }
       g.step(inputs);
       for (const e of g.events) this.onEvent(e);

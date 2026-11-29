@@ -107,7 +107,7 @@ export type RuleMode = 'stock' | 'time' | 'stamina' | 'area' | 'ball' | 'crown' 
 
 /** 赤・青の2チームで戦うルール（玉入れ・金庫まもり）。チームはいつも2つで、選んだ番号を2で割った余りで決まる */
 export function isTwoTeam(mode: RuleMode | undefined): boolean {
-  return mode === 'ball' || mode === 'vault';
+  return mode === 'ball' || mode === 'vault' || mode === 'baseball';
 }
 
 /** 残機を使わない（何度でも復活する）ルール */

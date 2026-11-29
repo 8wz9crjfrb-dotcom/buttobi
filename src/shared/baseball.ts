@@ -495,6 +495,9 @@ export class Baseball {
     const cursor = { ...this.cursor };
     const aim = { ...this.aim };
     const mySwing = this.swingAt >= 0 && this.batter.slot === mySlot && this.pitchNo === o.pitchNo ? this.swingAt : -1;
+    const choosing = this.pitcher.slot === mySlot && (this.phase === 'ready' || this.phase === 'aim');
+    const choice = this.choice;
+    const choiceSkill = this.choiceSkill;
     for (const [k, v] of Object.entries(o)) {
       if (SNAP_SKIP.has(k) || v === undefined) continue;
       const cur = (this as unknown as Record<string, unknown>)[k];
@@ -503,6 +506,11 @@ export class Baseball {
     if (this.batter.slot === mySlot && keepCursor && this.cursorFree) this.cursor = cursor;
     if (this.pitcher.slot === mySlot && keepAim && this.phase === 'aim') this.aim = aim;
     if (mySwing >= 0 && this.phase === 'pitch' && this.swingAt < 0) this.swingAt = mySwing;
+    // ピッチャー：選んでいる球種・固有球は、投げるときにいっしょに送るので端末の方を残す
+    if (choosing && this.pitcher.slot === mySlot && (this.phase === 'ready' || this.phase === 'aim')) {
+      this.choice = choice;
+      this.choiceSkill = choiceSkill && this.skillsLeft(mySlot) > 0;
+    }
   }
   /** 端末の表示用コピーを1フレーム進める（判定や結果はサーバーが決めるので、ここでは決めない）。my = 自分の操作 */
   stepMirror(mySlot: number, my: InputState): void {

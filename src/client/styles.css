@@ -6921,3 +6921,7 @@ table.rec td:first-child {
   width: 16px;
   height: 16px;
 }
+/* 野球：打つ番は画面全体をなぞれるが、右上の II（ポーズ）は押せるようにする */
+#app:has(.bb-ui) #pause-btn {
+  z-index: 6;
+}

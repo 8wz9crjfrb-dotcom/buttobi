@@ -432,17 +432,10 @@ function resetPadAfterBaseball(): void {
 function startBaseball(me: MatchSetup['players'][number], cpus: MatchSetup['players'][number][], innings: number): void {
   bbLast = { me, cpus, innings };
   const size = Math.max(1, Math.ceil((cpus.length + 1) / 2));
-  stopBaseball();
-  clearScreen();
-  hud.show(false);
-  // ポーズはほかのモードと同じボタン（右上の II）
-  pauseBtn.classList.remove('hidden');
-  trainingBtn.classList.add('hidden');
-  comboEl.classList.add('hidden');
   // 先攻・後攻はランダム
   const meFirst = Math.random() < 0.5;
   const seed = (Math.random() * 1e9) | 0;
-  bbScreen = new BaseballScreen(
+  openBaseball(
     {
       players: [
         { slot: 0, name: me.name, charId: me.charId, costume: me.costume, cpu: false, level: 5, team: meFirst ? 0 : 1 },
@@ -452,6 +445,36 @@ function startBaseball(me: MatchSetup['players'][number], cpus: MatchSetup['play
       seed,
     },
     0,
+    false,
+  );
+}
+
+/** オンラインの野球（試合はサーバーが進め、この端末は届いた状態を表示する。mySlot = -1 は観戦） */
+let bbOnline = false;
+function startOnlineBaseball(setup: MatchSetup, mySlot: number): void {
+  openBaseball(
+    {
+      players: setup.players.map((p) => ({ slot: p.slot, name: p.name, charId: p.charId, costume: p.costume, cpu: p.cpu, level: p.cpuLevel || 5, team: (p.team ?? 0) % 2 })),
+      innings: setup.rules.innings ?? 2,
+      seed: setup.seed,
+    },
+    mySlot,
+    true,
+  );
+}
+
+function openBaseball(bbSetup: ConstructorParameters<typeof BaseballScreen>[0], mySlot: number, online: boolean): void {
+  stopBaseball();
+  bbOnline = online;
+  clearScreen();
+  hud.show(false);
+  // ポーズはほかのモードと同じボタン（右上の II）
+  pauseBtn.classList.remove('hidden');
+  trainingBtn.classList.add('hidden');
+  comboEl.classList.add('hidden');
+  bbScreen = new BaseballScreen(
+    bbSetup,
+    mySlot,
     {
       sound: (k) => {
         if (k === 'pitch') sfx.shot();
@@ -465,8 +488,9 @@ function startBaseball(me: MatchSetup['players'][number], cpus: MatchSetup['play
         else if (k === 'out') sfx.poof();
         else if (k === 'end') sfx.finish();
       },
-      onEnd: (g, mySlot) => showBaseballResult(g, mySlot),
+      onEnd: (g, mySlot) => showBaseballResult(g, mySlot, online),
       setPad: setBaseballPad,
+      ...(online ? { send: (m) => net.send({ t: 'bb', ...m }) } : {}),
     },
     bbUiRoot,
   );
@@ -482,15 +506,16 @@ function startBaseball(me: MatchSetup['players'][number], cpus: MatchSetup['play
 function showBaseballPause(): void {
   const bb = bbScreen;
   if (!bb || bb.game.finished) return;
+  // オンラインは止めない（ほかの人の試合は続く）
   bb.paused = true;
   touchEl.classList.add('hidden');
   const me = bb.game.setup.players.find((p) => p.slot === bb.mySlot);
   showScreen(
-    `<h2 style="text-align:center">ポーズ</h2>
+    `<h2 style="text-align:center">${bbOnline ? 'メニュー（試合は続いています）' : 'ポーズ'}</h2>
      <div class="menu-grid">
-       <button class="btn primary" id="resume">続ける</button>
+       <button class="btn primary" id="resume">${bbOnline ? 'もどる' : '続ける'}</button>
        <button class="btn" id="moves">野球の性能</button>
-       <button class="btn" id="quit">試合をやめる</button>
+       <button class="btn" id="quit">${bbOnline ? 'ルームから抜ける' : '試合をやめる'}</button>
      </div>
      <div class="setup-grid pause-opts">
        <div class="opt">効果音 ${seg('vol', [[0, 'なし'], [0.4, '小'], [0.7, '中'], [1, '大']], settings.volume)}</div>
@@ -516,8 +541,12 @@ function showBaseballPause(): void {
       });
       root.querySelector('#quit')!.addEventListener('click', () => {
         clearScreen();
+        const wasOnline = bbOnline;
         stopBaseball();
-        backFromBaseball();
+        if (wasOnline) {
+          touchEl.classList.add('hidden');
+          endToMenu();
+        } else backFromBaseball();
       });
     },
   );
@@ -556,6 +585,7 @@ function stopBaseball(): void {
   if (!bbScreen) return;
   bbScreen.dispose();
   bbScreen = null;
+  bbOnline = false;
   pauseBtn.classList.add('hidden');
   document.getElementById('bb-result')?.remove();
   resetPadAfterBaseball();
@@ -568,11 +598,12 @@ function backFromBaseball(): void {
   showMenu('solo');
 }
 
-function showBaseballResult(g: Baseball, mySlot: number): void {
-  const me = g.setup.players.find((p) => p.slot === mySlot)!;
-  const myTeam = me.team % 2;
+function showBaseballResult(g: Baseball, mySlot: number, online = false): void {
+  const me = g.setup.players.find((p) => p.slot === mySlot);
+  // 観戦（試合に出ていない）は -1
+  const myTeam = me ? me.team % 2 : -1;
   const w = g.winner;
-  const title = w < 0 ? '引き分け' : w === myTeam ? 'あなたの勝ち！' : 'あなたの負け…';
+  const title = w < 0 ? '引き分け' : myTeam < 0 ? `${TEAM_NAMES[w]}チームの勝ち` : w === myTeam ? 'あなたの勝ち！' : 'あなたの負け…';
   const mine = g.log.filter(([s]) => s === mySlot).map(([, r]) => r);
   const hits = mine.filter((r) => r === 'single' || r === 'double' || r === 'triple' || r === 'homer').length;
   const hr = mine.filter((r) => r === 'homer').length;
@@ -581,6 +612,7 @@ function showBaseballResult(g: Baseball, mySlot: number): void {
   const names = [0, 1].map((t) => {
     const ps = g.teamPlayers(t);
     if (ps.length <= 1) return ps[0]?.name ?? '';
+    if (myTeam < 0) return `${TEAM_NAMES[t]}チーム`;
     return t === myTeam ? 'あなたのチーム' : '相手チーム';
   });
   const innings = g.lines[0].length;
@@ -593,11 +625,34 @@ function showBaseballResult(g: Baseball, mySlot: number): void {
       <h3>${title}</h3>
       <div class="modal-body">
         <table class="bb-line"><tr><th></th>${head}<th>計</th></tr>${row(0)}${row(1)}</table>
-        <p class="bb-mine">あなたの成績：${ab}打数 ${hits}安打${hr ? `（ホームラン ${hr}本）` : ''}</p>
+        ${me ? `<p class="bb-mine">あなたの成績：${ab}打数 ${hits}安打${hr ? `（ホームラン ${hr}本）` : ''}</p>` : ''}
       </div>
-      <div class="footer"><button class="btn" data-menu>メニューへ</button><button class="btn primary" data-again>もう一度</button></div>
+      ${
+        online
+          ? `<div class="footer"><button class="btn" data-room>ルームに戻る</button>${me ? '<button class="btn primary" data-vote>もう1戦したい</button>' : ''}</div>`
+          : '<div class="footer"><button class="btn" data-menu>メニューへ</button><button class="btn primary" data-again>もう一度</button></div>'
+      }
     </div>`;
   document.body.appendChild(el);
+  if (online) {
+    // オンライン：ルームに戻る／もう1戦（全員が押すと次の試合が始まる）
+    el.querySelector('[data-room]')!.addEventListener('click', () => {
+      el.remove();
+      stopBaseball();
+      touchEl.classList.add('hidden');
+      void keepAwake(false);
+      startDemo();
+      showLobby();
+    });
+    const vote = el.querySelector<HTMLButtonElement>('[data-vote]');
+    vote?.addEventListener('click', () => {
+      const on = !vote.classList.contains('on');
+      vote.classList.toggle('on', on);
+      vote.textContent = on ? 'ほかの人を待っています…（取り消す）' : 'もう1戦したい';
+      net.send({ t: 'again', on });
+    });
+    return;
+  }
   el.querySelector('[data-menu]')!.addEventListener('click', () => {
     el.remove();
     stopBaseball();
@@ -1948,7 +2003,7 @@ const MODE_INFO: Record<MatchRules['mode'], { name: string; desc: string; player
   ball: { name: '玉入れ', desc: '赤・青の2チームで、ボールを相手のかごに真上から投げ入れる（かごのふちに当たるとはね返る）。床の「2点」の線より遠くから入れると2点。アイテムは出ない。攻撃はできない。ボールに触れると拾う。「投げる」を押したまま引っ張って狙い、離すと投げる（薄い線が道筋）。引っ張らずに単押しすると、後ろにいる味方へパス。時間切れで同点なら、1点入るまで延長（最長60秒、入らなければ引き分け）。「奪う」で近くの相手からボールを奪える。「構える」の間は奪われない。キャラごとに投げる力・足の速さ・奪う力・ジャンプ力がちがう。チームはタップで選ぶ', players: '2人・4人' },
   crown: { name: '王冠うばい', desc: '最初に相手を倒した人が王冠を手に入れ、持っている間だけ時間がたまる。持っている人に攻撃を当て続け、合計20%のダメージで奪える（王冠の上に残りの耐久が出る）。決めた時間だけ持つか、時間切れで一番長く持っていた人の勝ち', players: '3〜4人' },
   vault: { name: '金塊どろぼう', desc: '赤・青の2チームで、相手の金庫から金塊を盗んで自分の金庫に運び込む。相手の金庫の扉を攻撃すると開く（数秒で閉まる）。開いた金庫に触れると金塊を持ち出せる。持っている間は足が遅く、攻撃・ガードができない。攻撃を受けると落とす。落ちた金塊は、相手が触ると拾い、持ち主のチームが触ると金庫に戻る。先に決めた本数を運び込むか、時間切れで多く運んだチームの勝ち（同点なら1本入るまで延長）。チームはタップで選ぶ', players: '2人・4人' },
-  baseball: { name: '野球', desc: 'CPUと1対1の野球。投げる：持ち球から球種を選び（キャラごとに持ち球と★得意球がちがう）、スティックで狙いを決めて A で投げる。打つ：画面をなぞってバットを動かし、指を離すと振る。キャラごとの固有技は、投打合わせて1試合2回まで使える。3アウトで攻守交代。決めたイニングが終わって点の多いほうの勝ち', players: '1人（CPUと対戦）' },
+  baseball: { name: '野球', desc: 'CPUと1対1の野球。投げる：持ち球から球種を選び（キャラごとに持ち球と★得意球がちがう）、スティックで狙いを決めて A で投げる。打つ：画面をなぞってバットを動かし、指を離すと振る。キャラごとの固有技は、投打合わせて1試合2回まで使える。3アウトで攻守交代。決めたイニングが終わって点の多いほうの勝ち', players: 'CPU戦は1〜3人ずつ・オンラインは赤と青のチーム' },
   bounty: { name: '賞金首', desc: '撃墜で1点、自分で落ちると1点減る。点が一番多い人（2点以上）は賞金首になり、倒すと3点。時間切れで点が一番多い人の勝ち', players: '3人以上（3人でも楽しめる）' },
   coins: { name: 'コイン集め', desc: '降ってくるコインを拾う。攻撃を受けるとコインを落とし、撃墜されると半分ばらまく。時間切れで一番多く持っている人の勝ち', players: '3人以上（3人でも楽しめる）' },
 };
@@ -1957,10 +2012,10 @@ function modeInfoHtml(mode: MatchRules['mode']): string {
   return `<b>${m.name}</b><span class="mi-players">おすすめ ${m.players}</span><span class="mi-desc">${m.desc}</span>`;
 }
 
-/** online = オンラインのルーム（野球はまだCPU戦だけ） */
+/** online = オンラインのルーム（野球の人数はロビーの人数とチーム分けで決まる） */
 function ruleControls(rules: MatchRules, online = false): string {
   const modes: [string, string][] = [['stock', 'ストック'], ['time', 'タイム'], ['stamina', '体力制'], ['area', 'エリア'], ['ball', '玉入れ'], ['crown', '王冠'], ['vault', '金塊'], ['bounty', '賞金首'], ['coins', 'コイン']];
-  if (!online) modes.push(['baseball', '野球']);
+  modes.push(['baseball', '野球']);
   return `
     <div class="opt opt-wide">モード ${seg('mode', modes, rules.mode)}</div>
     <div class="opt" data-show="baseball">イニング ${seg('innings', [[1, '1回'], [2, '2回'], [3, '3回'], [5, '5回']], rules.innings ?? 2)}</div>
@@ -1993,7 +2048,7 @@ function bindRules(root: HTMLElement, rules: MatchRules, onChange: () => void): 
     root.querySelectorAll<HTMLElement>('[data-mode-info]').forEach((el) => (el.innerHTML = modeInfoHtml(rules.mode)));
     root.querySelectorAll<HTMLElement>('[data-show]').forEach((el) => el.classList.toggle('hidden', !el.dataset.show!.split(' ').includes(rules.mode)));
     root.querySelectorAll<HTMLElement>('[data-hide]').forEach((el) => el.classList.toggle('hidden', el.dataset.hide!.split(' ').includes(rules.mode)));
-    root.querySelectorAll<HTMLElement>('[data-team]').forEach((el) => el.classList.toggle('hidden', !rules.teams));
+    root.querySelectorAll<HTMLElement>('[data-team]').forEach((el) => el.classList.toggle('hidden', !rules.teams || (el.dataset.hide ?? '').split(' ').includes(rules.mode)));
     // 玉入れではアイテムを使わないので、アイテムの設定は出さない
     root.querySelectorAll<HTMLElement>('[data-items]').forEach((el) => el.classList.toggle('hidden', !rules.items || rules.mode === 'ball' || rules.mode === 'baseball'));
     // 金塊どろぼうは「チーム戦 あり／なし」を選ばない（いつも2チーム）
@@ -2463,10 +2518,10 @@ function bindTabs(root: HTMLElement, onPick: (k: string) => void): void {
   show(root.querySelector<HTMLElement>('[data-tab].on')?.dataset.tab ?? 'stage');
 }
 /** 選んだ内容のまとめ（対戦開始ボタンの横に出す） */
-function ruleSummary(rules: MatchRules, stageId: string, cpu: number | null, cpuLevel: number): string {
+function ruleSummary(rules: MatchRules, stageId: string, cpu: number | null, cpuLevel: number, online = false): string {
   const st = stageId === RANDOM_STAGE ? 'ステージおまかせ' : getStage(stageId).name;
   // 野球：ステージ・アイテムは使わない。CPUは1人（強さだけ）
-  if (rules.mode === 'baseball') return [(STADIUMS.find((x) => x.id === settings.stadiumId) ?? STADIUMS[0]).name, ruleText(rules), (rules.bbSize ?? 1) > 1 ? `${rules.bbSize}対${rules.bbSize}（味方もCPU）` : '1対1', `CPUの強さ${cpuLevel}`].join('・');
+  if (rules.mode === 'baseball') return [(STADIUMS.find((x) => x.id === settings.stadiumId) ?? STADIUMS[0]).name, ruleText(rules), online ? '赤・青のチーム' : (rules.bbSize ?? 1) > 1 ? `${rules.bbSize}対${rules.bbSize}（味方もCPU）` : '1対1', `CPUの強さ${cpuLevel}`].join('・');
   return [st, ruleText(rules), cpu === null ? '' : `CPU${cpu}人（強さ${cpuLevel}）`, rules.mode === 'ball' ? '' : `アイテム${rules.items ? 'あり' : 'なし'}`].filter(Boolean).join('・');
 }
 let localRulesTab = 'stage';
@@ -4940,16 +4995,32 @@ const net = new NetClient({
     if (session?.kind === 'net') hud.setAway(new Set(l.players.filter((p) => !p.cpu && !p.connected).map((p) => p.slot)));
     // ロビーからキャラ選択を開いている間は画面を切り替えない（戻ったときに最新の内容を出す）
     if (screensEl.querySelector('[data-charsel]')) return;
+    // 野球の試合中・結果の画面ではロビーを出さない
+    if (bbOnline) return;
     if (screensEl.querySelector('[data-lobby]')) showLobby();
     else if (!session || session.kind === 'demo') showLobby();
   },
   onStart(setup) {
+    // 野球：サーバーが進める試合を、野球の画面で見る・操作する
+    if (setup.rules.mode === 'baseball') {
+      startOnlineBaseball(setup, setup.players.find((p) => p.slot === net.slot) ? net.slot : -1);
+      renderWatch();
+      return;
+    }
     startSession(new NetSession(setup, setup.players.find((p) => p.slot === net.slot) ? net.slot : -1, net));
     onPredictStart(setup);
     onDropStart(setup);
     renderWatch();
   },
+  onBBSnap(s, ev) {
+    if (bbOnline) bbScreen?.pushSnap(s, ev);
+  },
   onEnd(results) {
+    // 野球：結果は野球の画面が出す（最後の状態が届いたあと）
+    if (bbOnline) {
+      resultsShown = true;
+      return;
+    }
     onPredictEnd(results);
     hideDrop();
     // 一緒に戦ったフレンドの回数を数える（観戦は数えない）
@@ -5034,6 +5105,10 @@ const net = new NetClient({
   },
   onClose() {
     toast('サーバーとの接続が切れました', 3500);
+    if (bbOnline) {
+      stopBaseball();
+      touchEl.classList.add('hidden');
+    }
     lobby = null;
     hidePredict();
     hideDrop();
@@ -5154,10 +5229,11 @@ function showLobby(): void {
   const cpuLevel = cpus[0]?.cpuLevel ?? 3;
   const cpuOpts = Array.from({ length: maxCpu + 1 }, (_, i) => [i, String(i)] as [number, string]);
   const hostControls = isHost
-    ? `${ruleTabs(lobbyTab, LOBBY_TABS)}
-      <div data-pane="stage">${stageCards(l.stageId)}</div>
+    ? `${ruleTabs(lobbyTab, [['stage', '<span data-hide="baseball">ステージ</span><span data-show="baseball">スタジアム</span>'], ...LOBBY_TABS.slice(1)])}
+      <div data-pane="stage"><div data-hide="baseball">${stageCards(l.stageId)}</div><div data-show="baseball">${stadiumCards(undefined)}</div></div>
       <div data-pane="fmt"><div class="setup-grid wide">
-        <div class="opt opt-wide">試合の進め方 ${seg('fmt', [['all', '全員で'], ['tour', 'トーナメント']], tourOn ? 'tour' : 'all')}</div>
+        <div class="opt opt-wide" data-show="baseball"><span class="muted">野球は赤・青の2チームで戦います（トーナメントにはできません）。自分の枠をタップするとチームを変えられます</span></div>
+        <div class="opt opt-wide" data-hide="baseball">試合の進め方 ${seg('fmt', [['all', '全員で'], ['tour', 'トーナメント']], tourOn ? 'tour' : 'all')}</div>
         <div class="opt" data-fmt-help ${tourOn ? '' : 'hidden'}>3位決定戦 ${seg('third', [['on', 'あり'], ['off', 'なし']], l.tourThird !== false ? 'on' : 'off')}</div>
         <div class="opt" data-fmt-help ${tourOn ? '' : 'hidden'}>乱入アイテム ${seg('dropon', [['on', 'あり'], ['off', 'なし']], l.dropOn !== false ? 'on' : 'off')}</div>
         <div class="opt opt-wide" data-fmt-help ${tourOn ? '' : 'hidden'}><span class="muted">乱入アイテム：試合に出ていない人（トーナメントの待ち・観戦）が、1試合に1回アイテムを落とせます</span></div>
@@ -5171,7 +5247,9 @@ function showLobby(): void {
         <div class="opt">CPUの強さ ${seg('lv', [[1, '1'], [3, '3'], [5, '5'], [7, '7'], [9, '9']], cpuLevel)}</div>
         ${cpus.length ? `<div class="opt opt-wide"><div class="opt-label">CPUのキャラ（タップで変える）</div>${cpus.map((p, i) => `<button type="button" class="cpu-chip ${p.charId === RANDOM_CHAR ? 'rnd' : ''}" data-lcpu="${i}"><small>CPU${i + 1}</small>${p.charId === RANDOM_CHAR ? `${diceMark()}おまかせ` : esc(getCharacter(p.charId).name)}</button>`).join('')}</div>` : ''}
       </div></div>`
-    : `<p class="help">${tourOn ? `<b>トーナメント</b>（1対1の勝ち抜き戦・3位決定戦${l.tourThird !== false ? 'あり' : 'なし'}） ／ ` : ''}ステージ：${l.stageId === RANDOM_STAGE ? 'おまかせ（毎試合ランダム）' : getStage(l.stageId).name} ／ ルール：${ruleText(l.rules)}${l.rules.mode === 'ball' ? '' : ` ／ アイテム${l.rules.items ? 'あり' : 'なし'}`} ／ ギミック${l.rules.gimmicks ? 'あり' : 'なし'}${tourOn ? ` ／ 乱入アイテム${l.dropOn !== false ? 'あり' : 'なし'}` : ''}<br/>★のホストが開始するのを待っています…${l.rules.teams ? '<br/>自分の枠をタップするとチームを変えられます。' : ''}</p>`;
+    : l.rules.mode === 'baseball'
+      ? `<p class="help">スタジアム：${STADIUMS[0].name} ／ ルール：${ruleText(l.rules)}（赤・青の2チーム）<br/>★のホストが開始するのを待っています…<br/>自分の枠をタップするとチームを変えられます。</p>`
+      : `<p class="help">${tourOn ? `<b>トーナメント</b>（1対1の勝ち抜き戦・3位決定戦${l.tourThird !== false ? 'あり' : 'なし'}） ／ ` : ''}ステージ：${l.stageId === RANDOM_STAGE ? 'おまかせ（毎試合ランダム）' : getStage(l.stageId).name} ／ ルール：${ruleText(l.rules)}${l.rules.mode === 'ball' ? '' : ` ／ アイテム${l.rules.items ? 'あり' : 'なし'}`} ／ ギミック${l.rules.gimmicks ? 'あり' : 'なし'}${tourOn ? ` ／ 乱入アイテム${l.dropOn !== false ? 'あり' : 'なし'}` : ''}<br/>★のホストが開始するのを待っています…${l.rules.teams ? '<br/>自分の枠をタップするとチームを変えられます。' : ''}</p>`;
   const teamCount = new Set(l.players.map((p) => (isTwoTeam(l.rules.mode) ? (p.team ?? 0) % 2 : p.team ?? 0))).size;
   // 準備OK：人（CPU以外）のうち押している数。全員そろうとホストの開始ボタンが光る
   const humanList = l.players.filter((p) => !p.cpu && p.connected);
@@ -5217,7 +5295,7 @@ function showLobby(): void {
        <button class="btn" id="leave">抜ける</button>
        ${isHost && !tourOn && l.rules.teams && teamCount < 2 ? '<span class="muted">2チーム以上に分けてください</span>' : ''}
        ${isHost && tourOn && !tourLive && l.players.length < 3 ? '<span class="muted">トーナメントは3人から（CPUを足せます）</span>' : ''}
-       ${isHost ? `<span class="rule-sum">${tourOn ? `トーナメント（3位決定戦${l.tourThird !== false ? 'あり' : 'なし'}）・` : ''}${esc(ruleSummary(l.rules, l.stageId, cpus.length, cpuLevel))}</span>` : ''}
+       ${isHost ? `<span class="rule-sum">${tourOn ? `トーナメント（3位決定戦${l.tourThird !== false ? 'あり' : 'なし'}）・` : ''}${esc(ruleSummary(l.rules, l.stageId, cpus.length, cpuLevel, true))}</span>` : ''}
        ${isHost && !tourLive ? `<span class="ready-count ${allReady ? 'all' : ''}">準備OK ${readyN}/${humanN}${notReady ? '（全員そろうと始められます）' : ''}</span>` : ''}
        ${isHost && !tourLive ? `<button class="btn primary ${allReady && canStart ? 'glow' : ''}" id="start" ${canStart ? '' : 'disabled'}>${startLabel}</button>` : ''}
        ${tourLive && !net.spectating ? `<span class="ready-count ${okN === okHumans.length ? 'all' : ''}">OK ${okN}/${okHumans.length}人</span><button class="btn ${myOk ? 'on-toggle' : 'primary'}" id="tour-ok">${myOk ? 'OK（取り消す）' : 'OK！'}</button>` : ''}

@@ -28,6 +28,8 @@ export interface NetHandlers {
   onStamp(slot: number, name: string, id: number, pic: boolean, tier: number): void;
   /** 勝敗予想の一覧が変わった */
   onPredicts(list: { n: string; p: number }[]): void;
+  /** 野球の状態と出来事 */
+  onBBSnap(s: Record<string, unknown>, ev: unknown[]): void;
   /** ステージおまかせのルーレット */
   onRoulette(stageId: string): void;
   /** 乱入アイテムが落とされた */
@@ -263,6 +265,9 @@ export class NetClient {
         if (view.events.length) this.pendingEvents.push(...view.events);
         break;
       }
+      case 'bbsnap':
+        this.handlers.onBBSnap(m.s, Array.isArray(m.ev) ? m.ev : []);
+        break;
       case 'end':
         this.handlers.onEnd(m.results);
         break;
