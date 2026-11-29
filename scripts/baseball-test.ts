@@ -418,6 +418,59 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8) => {
   check('チーム戦：ピッチャーはイニングごとに交代', pitchers.get('1-0') !== pitchers.get('2-0') && pitchers.get('1-1') !== pitchers.get('2-1'), [...pitchers].map(([k, v]) => `${k}:${v}`).join(' '));
 }
 
+// ---- オンライン：サーバーと端末（表示用コピー）。端末で振ったタイミングで判定し、見送りの知らせを待つ
+{
+  const mk = (): BBSetup => ({
+    players: [
+      { slot: 0, name: '人', charId: 'guard', cpu: false, level: 5, team: 0 },
+      { slot: 1, name: 'CPU', charId: 'hacker', cpu: true, level: 5, team: 1 },
+    ],
+    innings: 1,
+    seed: 11,
+  });
+  const runPitch = (swing: boolean, lag: number) => {
+    const server = new Baseball(mk());
+    server.remote.add(0);
+    const client = new Baseball(mk());
+    const cpu = new BBCpu(3);
+    const toServer: { at: number; f: () => void }[] = [];
+    let sentAt = -1;
+    let tookSent = false;
+    let judgedAt = -1;
+    for (let f = 0; f < 2000; f++) {
+      server.step(new Map([[1, cpu.think(server, 1)]]));
+      if (server.phase !== 'pitch' && judgedAt < 0 && server.pitchNo === 1 && server.phase !== 'aim' && server.phase !== 'ready') judgedAt = server.pitchT;
+      if (f % 3 === 0) client.applySnap(JSON.parse(JSON.stringify(server.snapshot())), 0);
+      client.stepMirror(0, { mx: 0, my: 0, buttons: 0 });
+      // 端末：球が来る所にバットを合わせ、ちょうどで振る（または見送りを知らせる）
+      if (client.phase === 'pitch' && client.windup <= 0 && client.pitchNo === 1) {
+        const info = client.pitchInfo();
+        client.cursor.x = info.x;
+        client.cursor.y = info.y;
+        if (swing && sentAt < 0 && info.left === BB.swingDelay) {
+          sentAt = client.localSwing(0);
+          const at = sentAt;
+          const x = client.cursor.x;
+          const y = client.cursor.y;
+          toServer.push({ at: f + lag, f: () => server.remoteSwing(0, at, x, y) });
+        }
+        if (!swing && !tookSent && client.pitchT >= client.pitchF + BB.timingWin - BB.swingDelay) {
+          tookSent = true;
+          toServer.push({ at: f + lag, f: () => server.remoteTake(0) });
+        }
+      }
+      while (toServer.length && toServer[0].at <= f) toServer.shift()!.f();
+      if (server.pitchNo === 1 && judgedAt >= 0) break;
+    }
+    return { server, sentAt, judgedAt };
+  };
+  const a = runPitch(true, 12);
+  check('オンライン：端末で振ったタイミング（遅れて届いても）で判定され、前に飛ぶ', a.sentAt > 0 && a.server.phase === 'hit', `振った ${a.sentAt} / 結果 ${a.server.phase} ${a.server.lastCall ?? ''}`);
+  const b = runPitch(false, 12);
+  check('オンライン：見送りの知らせが届くまで判定を待つ', b.server.lastCall === 'strike' || b.server.lastCall === 'ball', `判定 ${b.server.lastCall} / ${b.judgedAt}フレーム目`);
+  check('オンライン：待ちすぎない（知らせが来なくても少しで見送り）', b.judgedAt <= b.server.pitchF + BB.remoteWait, `${b.judgedAt}`);
+}
+
 void N;
 
 process.exit(fail ? 1 : 0);

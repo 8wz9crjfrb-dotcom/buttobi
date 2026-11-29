@@ -170,6 +170,8 @@ export const BB = {
   /** 間の時間（フレーム） */
   readyT: 50,
   aimMax: 12 * 60,
+  /** オンライン：遠くのバッターが「見送った」と知らせてこないとき、ホームベースを過ぎてから見送りにするまで（フレーム） */
+  remoteWait: 50,
   callT: 55,
   resultT: 110,
   changeT: 110,
@@ -439,11 +441,98 @@ export class Baseball {
     return this.breakT;
   }
   private swingReq = -1;
+  /** オンライン：ピッチャーが投げると知らせてきた／遠くのバッターが見送ったと知らせてきた */
+  private throwReq = -1;
+  private takeReq = -1;
+  /** オンライン：画面の前にいる人（振る・見送るを知らせてくるので、それまで判定を待つ） */
+  remote = new Set<number>();
+  /** 投げた球の通し番号（端末が、自分の振りをサーバーの状態で消さないように使う） */
+  pitchNo = 0;
   /** 投球モーションの残り（フレーム）。0 になると球が手を離れる */
   windup = 0;
   requestSwing(slot: number): void {
     if (this.batter.slot === slot && this.phase === 'pitch' && this.windup <= 0 && this.swingAt < 0) this.swingReq = slot;
   }
+  /** オンライン：ピッチャーが投げる（狙い・球種・固有球をいっしょに受け取る） */
+  requestThrow(slot: number, x?: number, y?: number, kind?: PitchKind, skill?: boolean): void {
+    if (this.pitcher.slot !== slot || this.phase !== 'aim') return;
+    if (typeof x === 'number' && typeof y === 'number') this.setAim(slot, x, y);
+    if (kind) this.choosePitch(slot, kind);
+    if (typeof skill === 'boolean' && skill !== this.choiceSkill) this.toggleSkill(slot);
+    this.throwReq = slot;
+  }
+  /** オンライン：バッターが振った（at = 端末で振った時の、投げてからのフレーム。x, y = バットの位置） */
+  remoteSwing(slot: number, at: number, x: number, y: number): void {
+    if (this.batter.slot !== slot || this.phase !== 'pitch' || this.windup > 0 || this.swingAt >= 0) return;
+    if (!Number.isFinite(at) || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    this.cursor.x = clamp(x, -BB.aimX, BB.aimX);
+    this.cursor.y = clamp(y, BB.aimY1, BB.aimY2);
+    this.cursorV = { x: 0, y: 0 };
+    // 端末の画面はサーバーより少し遅れているので、振った時はサーバーの今より前になる（先の時は今にそろえる）
+    this.swingAt = clamp(Math.round(at), 1, this.pitchT);
+    this.events.push({ k: 'swing' });
+  }
+  /** オンライン：バッターが見送った */
+  remoteTake(slot: number): void {
+    if (this.batter.slot === slot && this.phase === 'pitch') this.takeReq = slot;
+  }
+
+  /** オンライン：端末に送る状態（サーバーだけが使うもの・乱数は送らない） */
+  snapshot(): Record<string, unknown> {
+    const o: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(this)) {
+      if (SNAP_SKIP.has(k)) continue;
+      o[k] = v instanceof Map ? [...v] : v instanceof Set ? undefined : v;
+    }
+    return o;
+  }
+  /**
+   * 端末：サーバーから届いた状態に置きかえる（表示用のコピー）。自分が動かしているもの（バット・狙い・この球で振ったこと）は端末の方を残す
+   */
+  applySnap(o: Record<string, unknown>, mySlot: number): void {
+    const keepCursor = this.batter.slot === mySlot && this.cursorFree;
+    const keepAim = this.pitcher.slot === mySlot && this.phase === 'aim';
+    const cursor = { ...this.cursor };
+    const aim = { ...this.aim };
+    const mySwing = this.swingAt >= 0 && this.batter.slot === mySlot && this.pitchNo === o.pitchNo ? this.swingAt : -1;
+    for (const [k, v] of Object.entries(o)) {
+      if (SNAP_SKIP.has(k) || v === undefined) continue;
+      const cur = (this as unknown as Record<string, unknown>)[k];
+      (this as unknown as Record<string, unknown>)[k] = cur instanceof Map ? new Map(v as [unknown, unknown][]) : v;
+    }
+    if (this.batter.slot === mySlot && keepCursor && this.cursorFree) this.cursor = cursor;
+    if (this.pitcher.slot === mySlot && keepAim && this.phase === 'aim') this.aim = aim;
+    if (mySwing >= 0 && this.phase === 'pitch' && this.swingAt < 0) this.swingAt = mySwing;
+  }
+  /** 端末の表示用コピーを1フレーム進める（判定や結果はサーバーが決めるので、ここでは決めない）。my = 自分の操作 */
+  stepMirror(mySlot: number, my: InputState): void {
+    this.events = [];
+    if (this.finished) return;
+    this.frame++;
+    if (this.cursorFree && this.batter.slot === mySlot) moveCursor(this.cursor, this.cursorV, my);
+    switch (this.phase) {
+      case 'aim':
+        if (this.pitcher.slot === mySlot) moveCursor(this.aim, this.aimV, my);
+        if (this.timer > 1) this.timer--;
+        break;
+      case 'pitch':
+        if (this.windup > 0) this.windup--;
+        else if (this.pitchT < this.pitchF + BB.remoteWait) this.pitchT++;
+        break;
+      case 'hit':
+        this.flyBall(true);
+        break;
+      default:
+        if (this.timer > 1) this.timer--;
+    }
+  }
+  /** 端末：自分が振った（表示用コピーに記録し、振った時のフレームを返す。振れないときは -1） */
+  localSwing(mySlot: number): number {
+    if (this.batter.slot !== mySlot || this.phase !== 'pitch' || this.windup > 0 || this.swingAt >= 0) return -1;
+    this.swingAt = Math.max(1, this.pitchT);
+    return this.swingAt;
+  }
+
   /** 今の球の位置（投げていなければピッチャーの手元） */
   get ballPos(): Vec {
     if (this.phase === 'pitch' || this.phase === 'call') return this.pitchPos(Math.min(this.pitchT, this.pitchF + 12));
@@ -488,7 +577,8 @@ export class Baseball {
           const own = bbRep(pit.charId).pitches;
           this.choice = own[(own.indexOf(this.choice) + 1) % own.length];
         }
-        if (a || --this.timer <= 0) this.throwPitch(this.choice, sp);
+        if (a || this.throwReq === pit.slot || --this.timer <= 0) this.throwPitch(this.choice, sp);
+        this.throwReq = -1;
         break;
       }
       case 'pitch': {
@@ -522,7 +612,10 @@ export class Baseball {
         // 振った：バットが当たる瞬間（球が来る前なら、球が来たとき）に判定。振らなかった：遅れて振れる時間が過ぎたら見送り
         if (this.swingAt >= 0) {
           if (this.pitchT >= Math.max(this.swingAt + BB.swingDelay, this.pitchF)) this.judge(sb);
-        } else if (this.pitchT >= this.pitchF + BB.timingWin - BB.swingDelay) this.judge(sb);
+        } else if (this.pitchT >= this.pitchF + BB.timingWin - BB.swingDelay) {
+          // 遠くのバッター：見送ったと知らせてくるまで待つ（来なければ少しして見送り）
+          if (!this.remote.has(bat.slot) || this.takeReq === bat.slot || this.pitchT >= this.pitchF + BB.remoteWait) this.judge(sb);
+        }
         break;
       }
       case 'call':
@@ -634,6 +727,8 @@ export class Baseball {
     this.pitchT = 0;
     this.swingAt = -1;
     this.swingReq = -1;
+    this.takeReq = -1;
+    this.pitchNo++;
     this.phase = 'pitch';
     this.windup = BB.windup;
     this.events.push({ k: 'windup' });
@@ -716,7 +811,7 @@ export class Baseball {
   }
 
   /** 打球を飛ばす。落ちたら（またはフェンスを越えたら）結果を決める */
-  private flyBall(): void {
+  private flyBall(mirror = false): void {
     const b = this.hitBall;
     const dt = 1 / 60;
     const sp = Math.hypot(b.vx, b.vy, b.vz);
@@ -731,6 +826,21 @@ export class Baseball {
     const dist = Math.hypot(b.x, b.z);
     const fence = this.fenceAt(b.spray);
     const foul = Math.abs(b.spray) > BB.foulDeg || b.z < 0;
+    if (mirror) {
+      // 表示用：はねる・転がるだけ（結果はサーバーが決める）
+      if (b.y <= 0 && b.vy < 0) {
+        b.y = 0;
+        b.vy = Math.abs(b.vy) * BB.bounce;
+        b.vx *= BB.roll;
+        b.vz *= BB.roll;
+        if (b.vy < 1.2) b.vy = 0;
+      }
+      if (b.y <= 0 && b.vy === 0) {
+        b.vx *= 0.97;
+        b.vz *= 0.97;
+      }
+      return;
+    }
     if (!this.landing && !foul && dist >= fence && b.y > 2.5) {
       this.finishAtBat('homer');
       return;
@@ -1041,6 +1151,9 @@ export function hitsBatter(p: { x: number; y: number }): boolean {
 function clamp(v: number, a: number, b: number): number {
   return Math.max(a, Math.min(b, v));
 }
+
+/** 端末に送らないもの（設定・乱数・サーバーだけで使うもの） */
+const SNAP_SKIP = new Set(['setup', 'rng', 'events', 'prevButtons', 'whiffs', 'remote', 'swingReq', 'throwReq', 'takeReq', 'landing', 'resolved']);
 
 /** 結果の名前 */
 export const BB_RESULT_NAMES: Record<BBResult, string> = {
