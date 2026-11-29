@@ -67,6 +67,38 @@ export const BB_REP: Record<string, BBRep> = {
 export function bbRep(charId: string): BBRep {
   return BB_REP[charId] ?? { pitches: ALL_PITCHES, fav: null, ps: 'lockon', bs: 'wall' };
 }
+/** 右投げ・左投げ、右打ち・左打ち（キャラごと） */
+export interface BBHand {
+  thr: 'R' | 'L';
+  bat: 'R' | 'L';
+}
+export const BB_HANDS: Record<string, BBHand> = {
+  guard: { thr: 'R', bat: 'R' },
+  hacker: { thr: 'L', bat: 'L' },
+  thief: { thr: 'R', bat: 'L' },
+  streamer: { thr: 'R', bat: 'R' },
+  dopa: { thr: 'L', bat: 'R' },
+  gacha: { thr: 'R', bat: 'L' },
+  courier: { thr: 'R', bat: 'L' },
+  ai: { thr: 'R', bat: 'R' },
+  trainer: { thr: 'R', bat: 'R' },
+  threeb: { thr: 'L', bat: 'L' },
+  menhera: { thr: 'L', bat: 'L' },
+};
+export function bbHand(charId: string): BBHand {
+  return BB_HANDS[charId] ?? { thr: 'R', bat: 'R' };
+}
+/** 「右投げ左打ち」などの表記 */
+export function handText(charId: string): string {
+  const h = bbHand(charId);
+  return `${h.thr === 'R' ? '右' : '左'}投げ${h.bat === 'R' ? '右' : '左'}打ち`;
+}
+/** 固有球のもとになる球種（固有球を選ぶと、ほかの球種は選べない） */
+export function skillBase(charId: string): PitchKind {
+  const r = bbRep(charId);
+  if (r.ps === 'bug' || r.ps === 'learn' || r.ps === 'chase') return r.fav && r.fav !== 'straight' ? r.fav : r.pitches[1] ?? 'straight';
+  return 'straight';
+}
 export const PITCH_SKILLS: Record<PitchSkill, { name: string; desc: string }> = {
   lockon: { name: 'ロックオン', desc: 'ゾーンの四隅に吸い寄せられる（ぶれない）' },
   bug: { name: 'バグ球', desc: '途中で一瞬消え、球の来る所の予告もずれる' },
@@ -133,7 +165,7 @@ export const BB = {
   favSpeed: 1.06,
   /** バットの当たる範囲（横長のだ円）：ミートの丸の半径に対する横・縦の大きさと、芯（いちばん強く飛ぶ所）の大きさ */
   batW: 2.1,
-  batH: 0.72,
+  batH: 0.55,
   sweet: 0.35,
   /** コントロールのぶれ（コントロール3のとき）と、1段階ごとの差 */
   wild: 0.07,
@@ -348,7 +380,9 @@ export class Baseball {
     const r = bbRep(charId);
     const sh = pitchShift(kind, bbStats(charId).brk);
     const k = r.fav === kind && kind !== 'straight' ? BB.favBreak : 1;
-    return { x: sh.x * k, y: sh.y * k };
+    // 左投げは横の曲がりが逆（スライダーは x のプラスへ、シュートはマイナスへ）
+    const side = bbHand(charId).thr === 'L' ? -1 : 1;
+    return { x: sh.x * k * side, y: sh.y * k };
   }
   /** キャラの球種ごとの速さ（ストレートが得意なら速い） */
   speedOf(charId: string, kind: PitchKind): number {
@@ -673,7 +707,10 @@ export class Baseball {
   /** 球種を選ぶ（投げる番のピッチャーだけ。投げる前なら何度でも選び直せる） */
   choosePitch(slot: number, kind: PitchKind): void {
     if (this.pitcher.slot !== slot || (this.phase !== 'ready' && this.phase !== 'aim')) return;
-    if (bbRep(this.pitcher.charId).pitches.includes(kind)) this.choice = kind;
+    if (!bbRep(this.pitcher.charId).pitches.includes(kind)) return;
+    this.choice = kind;
+    // 球種を選んだら固有球はやめる（固有球はそれだけで1つの球）
+    this.choiceSkill = false;
   }
 
   private throwPitch(type: PitchKind, s: BBStats): void {
@@ -701,10 +738,10 @@ export class Baseball {
       gachaBad = !this.gachaWin;
       type = this.gachaWin ? rep.pitches[1 + Math.floor(this.rng.next() * (rep.pitches.length - 1))] : 'straight';
     }
-    if (ps === 'swap' || ps === 'full' || ps === 'express') type = 'straight';
+    if (ps && ps !== 'gacha') type = skillBase(pit.charId);
     this.pitchType = type;
     const spec = PITCH_SPECS[type];
-    this.pitchSide = Math.sign(spec.x);
+    this.pitchSide = Math.sign(spec.x) * (bbHand(pit.charId).thr === 'L' ? -1 : 1);
     const speed = this.speedOf(pit.charId, type) * (ps === 'full' || ps === 'express' ? 1.12 : gachaBad ? 0.8 : ps === 'buzz' ? 0.95 : 1);
     const F = Math.round(BB.releaseZ / speed);
     this.pitchSpeed = speed;
@@ -755,7 +792,8 @@ export class Baseball {
     const n = F - tb;
     this.breakT = tb;
     this.acc = { x: (2 * shift.x) / (n * n), y: (2 * shift.y) / (n * n), z: 0 };
-    this.p0 = { x: 0, y: BB.releaseY, z: BB.releaseZ };
+    // 投げる腕の側から出る（右投げは x のプラス側）
+    this.p0 = { x: bbHand(pit.charId).thr === 'L' ? -0.35 : 0.35, y: BB.releaseY, z: BB.releaseZ };
     this.v0 = { x: (tx - this.p0.x) / F, y: (ty - this.p0.y) / F, z: -BB.releaseZ / F };
     this.pitchF = F;
     this.pitchT = 0;
@@ -774,7 +812,7 @@ export class Baseball {
     const p = this.plate;
     const inZone = Math.abs(p.x) <= BB.zone.x && p.y >= BB.zone.y1 && p.y <= BB.zone.y2;
     // 振らずにバッターの体に当たった：デッドボール（1塁へ）
-    if (this.swingAt < 0 && hitsBatter(p)) {
+    if (this.swingAt < 0 && hitsBatter(p, bbHand(this.batter.charId).bat === 'L')) {
       this.finishAtBat('hbp');
       return;
     }
@@ -824,7 +862,7 @@ export class Baseball {
     const lowHigh = p.y < BB.zone.y1 ? -(BB.zone.y1 - p.y) * 45 : p.y > BB.zone.y2 ? (p.y - BB.zone.y2) * 60 : 0;
     const launch = clamp(16 - dy * 38 + lowHigh + (this.rng.next() - 0.5) * 8, -12, 62);
     // タイミングが早いと引っ張り（右打ちなので左＝3塁側、x のプラス）、遅いと流し（右）
-    const spray = -diff * 7 + (this.rng.next() - 0.5) * 10;
+    const spray = (bbHand(this.batter.charId).bat === 'L' ? 1 : -1) * diff * 7 + (this.rng.next() - 0.5) * 10;
     this.events.push({ k: 'contact', q });
     const la = (launch * Math.PI) / 180;
     const sa = (spray * Math.PI) / 180;
@@ -1046,7 +1084,7 @@ export class BBCpu {
         // コースを決める：ゾーンの中が多め。強いほど隅を狙う
         const inside = this.rng.chance(0.72);
         const edge = 0.4 + lv * 0.05;
-        const x = inside ? this.rng.range(-BB.zone.x, BB.zone.x) * edge * 1.4 : this.rng.range(-0.5, 0.42);
+        const x = inside ? this.rng.range(-BB.zone.x, BB.zone.x) * edge * 1.4 : this.rng.range(-0.5, 0.42) * (bbHand(g.batter.charId).bat === 'L' ? -1 : 1);
         const y = inside ? this.rng.range(BB.zone.y1 + 0.05, BB.zone.y2 - 0.05) : this.rng.chance(0.5) ? BB.zone.y1 - 0.18 : BB.zone.y2 + 0.15;
         // 持ち球から選ぶ（得意球が多め）
         const rep = bbRep(g.pitcher.charId);
@@ -1157,9 +1195,9 @@ export function zoneOut(p: { x: number; y: number }): number {
   const oy = Math.max(0, BB.zone.y1 - p.y, p.y - BB.zone.y2);
   return Math.hypot(ox, oy);
 }
-/** 球がバッター（右打ち。x のプラス側に立つ）の体に当たるか */
-export function hitsBatter(p: { x: number; y: number }): boolean {
-  return p.x >= BB.hbpX && p.y >= 0.15 && p.y <= 1.7;
+/** 球がバッターの体に当たるか（右打ちは x のプラス側、左打ちはマイナス側に立つ） */
+export function hitsBatter(p: { x: number; y: number }, lefty = false): boolean {
+  return (lefty ? -p.x : p.x) >= BB.hbpX && p.y >= 0.15 && p.y <= 1.7;
 }
 
 function clamp(v: number, a: number, b: number): number {

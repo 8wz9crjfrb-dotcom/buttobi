@@ -6947,3 +6947,45 @@ table.rec td:first-child {
   background: rgba(255, 90, 90, 0.95);
   color: #fff;
 }
+/* 野球：球種選択の中の固有球（右下）。左投げは並びが左右逆 */
+.bb-pick .bb-pick-skill {
+  left: 132px;
+  top: 92px;
+  min-width: 120px;
+  border-color: #c58bff;
+  background: rgba(30, 16, 50, 0.9);
+}
+.bb-pick .bb-pick-skill b {
+  font-size: 12px;
+}
+.bb-pick .bb-pick-skill small {
+  color: #e2c8ff;
+}
+.bb-pick .bb-pick-skill.on {
+  border-color: #ffd23f;
+  box-shadow: 0 0 10px rgba(255, 210, 63, 0.6);
+}
+.bb-pick .bb-pick-skill.off {
+  opacity: 0.4;
+}
+.bb-pick.lefty .bb-pick-skill {
+  left: -132px;
+}
+.bb-pick.lefty button[data-pk='slider'] {
+  left: 150px;
+}
+.bb-pick.lefty button[data-pk='curve'] {
+  left: 118px;
+}
+.bb-pick.lefty button[data-pk='shoot'] {
+  left: -150px;
+}
+.bb-pick.lefty .bb-ray[data-ray='slider'] {
+  transform: rotate(0deg) translateX(24px);
+}
+.bb-pick.lefty .bb-ray[data-ray='curve'] {
+  transform: rotate(50deg) translateX(24px);
+}
+.bb-pick.lefty .bb-ray[data-ray='shoot'] {
+  transform: rotate(180deg) translateX(24px);
+}

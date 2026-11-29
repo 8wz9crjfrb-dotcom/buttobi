@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { CHARACTERS, getCharacter, TEAM_COLORS } from '../shared/characters';
 import { getCostume } from '../shared/costumes';
-import { Baseball, BASES, BAT_SKILLS, BB, FIELD_POS, type BBPlay, BBCpu, BB_RESULT_NAMES, bbRep, bbStats, pitchKmh, pitchShift, PITCH_KINDS, PITCH_NAMES, PITCH_SKILLS, type BBPlayer, type BBSetup, type PitchKind } from '../shared/baseball';
+import { Baseball, BASES, BAT_SKILLS, BB, FIELD_POS, bbHand, handText, skillBase, type BBPlay, BBCpu, BB_RESULT_NAMES, bbRep, bbStats, pitchKmh, pitchShift, PITCH_KINDS, PITCH_NAMES, PITCH_SKILLS, type BBPlayer, type BBSetup, type PitchKind } from '../shared/baseball';
 import { BTN_A, BTN_B } from '../shared/types';
 import type { InputState, ViewFighter } from '../shared/types';
 import { FighterModel } from './fighterModel';
@@ -320,7 +320,7 @@ export class BaseballScreen {
       <div class="bb-count"><div class="bb-bso"></div><div class="bb-bases"><i class="b2"></i><i class="b3"></i><i class="b1"></i></div></div>
       <div class="bb-matchup"></div>
       <div class="bb-speed"></div>
-      <div class="bb-pick"><div class="bb-pick-ball"></div>${PITCH_KINDS.map((k) => `<i class="bb-ray" data-ray="${k}"></i><button type="button" data-pk="${k}"><b>${PITCH_NAMES[k]}</b><small></small></button>`).join('')}</div>
+      <div class="bb-pick"><div class="bb-pick-ball"></div>${PITCH_KINDS.map((k) => `<i class="bb-ray" data-ray="${k}"></i><button type="button" data-pk="${k}"><b>${PITCH_NAMES[k]}</b><small></small></button>`).join('')}<button type="button" class="bb-pick-skill"><b></b><small></small></button></div>
       <div class="bb-pname"></div>
       <button type="button" class="bb-pskill"></button>
       <div class="bb-drag"></div>
@@ -341,6 +341,14 @@ export class BaseballScreen {
       }),
     );
     // 固有技のボタン（ピッチャー：次の球を固有球にする／バッター：この球で使う）
+    // 球種選択の中の固有球（選ぶとほかの球種は外れる）
+    this.ui.querySelector('.bb-pick-skill')!.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (!this.game.choiceSkill) this.game.toggleSkill(this.mySlot);
+      if (this.game.choiceSkill) this.selecting = false;
+      this.updateUi(true);
+    });
     this.ui.querySelector('.bb-pskill')!.addEventListener('pointerdown', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
@@ -418,6 +426,8 @@ export class BaseballScreen {
   /** スティックの向き（右が +、上が +）にいちばん近い持ち球（球種選択の並びと同じ向き） */
   private stickPitch(dx: number, dy: number): PitchKind | null {
     const dirs: Record<PitchKind, [number, number]> = { straight: [0, 1], slider: [-1, 0], curve: [-0.815, -0.58], fork: [0, -1], shoot: [1, 0] };
+    // 左投げは左右が逆の並び
+    if (bbHand(this.game.pitcher.charId).thr === 'L') dx = -dx;
     let best: PitchKind | null = null;
     let bd = -2;
     for (const k of bbRep(this.game.pitcher.charId).pitches) {
@@ -769,9 +779,10 @@ export class BaseballScreen {
   private updateScene(dt: number): void {
     const g = this.game;
     // 選手の位置と動き
-    const pose = (slot: number, x: number, z: number, turn: number, move: ViewFighter['move'], frame: number) => {
+    const pose = (slot: number, x: number, z: number, turn: number, move: ViewFighter['move'], frame: number, bb: FighterModel['bb'] = null) => {
       const m = this.models.get(slot);
       if (!m) return;
+      m.model.bb = bb;
       const def = getCharacter(m.charId);
       m.model.previewTurn = turn;
       const v: ViewFighter = {
@@ -792,12 +803,17 @@ export class BaseballScreen {
     if (!g.finished || g.phase === 'end') {
       // バッター（右打ち：バッター視点で画面の左のボックス = x のプラス側）。ホームベースの方を向いて構え、振ったら横の大技
       const sw = this.swingT >= 0 && this.swingT < 26 ? Math.floor(this.swingT) : -1;
-      pose(g.batter.slot, 0.95, 0.15, -Math.PI / 2, sw >= 0 ? 'side' : null, sw);
+      const bs = bbHand(g.batter.charId).bat === 'L' ? -1 : 1;
+      // バットを持って構え、振ったらスイング
+      pose(g.batter.slot, 0.95 * bs, 0.15, (-Math.PI / 2) * bs, null, 0, { kind: sw >= 0 ? 'swing' : 'stance', t: Math.max(0, this.swingT), lefty: bs < 0 });
       // ピッチャー（キャッチャーの方を向く）。投げたら前へ突く動き
       const pt = this.pitchAnimT >= 0 && this.pitchAnimT < 20 ? Math.floor(this.pitchAnimT) : -1;
       // 投球モーション：大きく振りかぶる → 手を離すと前へ突く
       const winding = g.phase === 'pitch' && g.windup > 0;
-      pose(g.pitcher.slot, 0.15, BB.releaseZ + 0.6, Math.PI, winding ? 'charge' : pt >= 0 ? 'jab' : null, winding ? 0 : pt);
+      // セットポジション → 足を上げて振りかぶる → 腕を振り下ろして投げる
+      const lefty = bbHand(g.pitcher.charId).thr === 'L';
+      const pbb: FighterModel['bb'] = winding ? { kind: 'windup', t: 1 - g.windup / BB.windup, lefty } : this.pitchAnimT >= 0 ? { kind: 'throw', t: this.pitchAnimT, lefty } : { kind: 'set', t: 0, lefty };
+      pose(g.pitcher.slot, 0.05 * (lefty ? -1 : 1), BB.releaseZ + 0.6, Math.PI, null, 0, pbb);
     }
     if (this.swingT > 30) this.swingT = -1;
     if (this.pitchAnimT > 24) this.pitchAnimT = -1;
@@ -863,7 +879,7 @@ export class BaseballScreen {
     this.aimMark.scale.setScalar(1.5);
     this.aimMark.rotation.y = 0;
     const ps = g.choiceSkill ? bbRep(g.pitcher.charId).ps : null;
-    const sh = ps === 'swap' ? { x: 0, y: pitchShift('fork', bbStats(g.pitcher.charId).brk).y * 1.4 } : g.shiftOf(g.pitcher.charId, ps === 'full' || ps === 'express' ? 'straight' : g.choice);
+    const sh = ps === 'swap' ? { x: 0, y: pitchShift('fork', bbStats(g.pitcher.charId).brk).y * 1.4 } : g.shiftOf(g.pitcher.charId, ps ? skillBase(g.pitcher.charId) : g.choice);
     // ロックオン・学習球・ガチャ球は、狙いと関係なく決まるので点線は出さない
     const bend = aiming && (sh.x !== 0 || sh.y !== 0) && ps !== 'lockon' && ps !== 'learn' && ps !== 'gacha';
     this.breakDots.forEach((d, i) => {
@@ -915,7 +931,8 @@ export class BaseballScreen {
       pitcherCam = true;
     } else {
       // キャッチャーの少し後ろ・バッターの肩ごしに、ピッチャーを見る
-      cp.set(-0.25, 1.45, -3.2);
+      // 左打ちはバッターが反対側に立つので、カメラも反対の肩ごしに
+      cp.set(bbHand(g.batter.charId).bat === 'L' ? 0.25 : -0.25, 1.45, -3.2);
       look.set(0, 1.0, 8);
       fov = 42;
     }
@@ -1047,7 +1064,7 @@ export class BaseballScreen {
     const st = pitchKmh(g.speedOf(id, 'straight'));
     const left = g.skillsLeft(g.pitcher.slot);
     const dots = Array.from({ length: BB.skillUses }, (_, i) => `<i class="${i < left ? 'on' : ''}"></i>`).join('');
-    return `<div class="bb-rep-st">${r.fav === 'straight' ? '★' : ''}ストレート ${st}km/h</div>
+    return `<div class="bb-rep-st">${handText(id).slice(0, 3)} ／ ${r.fav === 'straight' ? '★' : ''}ストレート ${st}km/h</div>
       <svg viewBox="0 0 110 62" width="110" height="62"><defs>
         <marker id="bbah" markerWidth="6" markerHeight="6" refX="3" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#fff"/></marker>
         <marker id="bbahf" markerWidth="6" markerHeight="6" refX="3" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#ffd23f"/></marker>
@@ -1119,19 +1136,28 @@ export class BaseballScreen {
       const kind = b.dataset.pk as PitchKind;
       const has = own.pitches.includes(kind);
       b.style.display = has ? '' : 'none';
-      b.classList.toggle('on', kind === g.choice);
+      b.classList.toggle('on', kind === g.choice && !g.choiceSkill);
       b.classList.toggle('fav', own.fav === kind);
       b.querySelector('b')!.textContent = `${own.fav === kind ? '★' : ''}${PITCH_NAMES[kind]}`;
       const sm = b.querySelector('small')!;
       const kmh = `${pitchKmh(g.speedOf(g.pitcher.charId, kind))} km/h`;
       if (sm.textContent !== kmh) sm.textContent = kmh;
     });
+    pick.classList.toggle('lefty', bbHand(g.pitcher.charId).thr === 'L');
+    {
+      const sb = pick.querySelector<HTMLElement>('.bb-pick-skill')!;
+      const left = g.skillsLeft(g.pitcher.slot);
+      sb.querySelector('b')!.textContent = `固有球「${PITCH_SKILLS[own.ps].name}」`;
+      sb.querySelector('small')!.textContent = left > 0 ? `残り${left}回` : '残り0回';
+      sb.classList.toggle('on', g.choiceSkill);
+      sb.classList.toggle('off', left <= 0 && !g.choiceSkill);
+    }
     pick.querySelectorAll<HTMLElement>('[data-ray]').forEach((r) => {
       r.style.display = own.pitches.includes(r.dataset.ray as PitchKind) ? '' : 'none';
     });
     const aimingNow = role === 'pitch' && g.phase === 'aim' && !this.selecting;
     const pn = this.ui.querySelector<HTMLElement>('.bb-pname')!;
-    pn.textContent = aimingNow ? `${PITCH_NAMES[g.choice]}${g.choiceSkill ? ` ＋ 固有球「${PITCH_SKILLS[own.ps].name}」` : ''}` : '';
+    pn.textContent = aimingNow ? (g.choiceSkill ? `固有球「${PITCH_SKILLS[own.ps].name}」` : PITCH_NAMES[g.choice]) : '';
     pn.classList.toggle('show', aimingNow);
     // 固有技のボタン
     const before = g.phase === 'ready' || g.phase === 'aim';

@@ -514,6 +514,13 @@ export class FighterModel {
   buddyAway = false;
   /** キャラ選択画面：この角度でカメラの方を向かせる（null なら通常） */
   previewTurn: number | null = null;
+  /**
+   * 野球の動き（あるときはふだんの動きの代わりに使う）。stance = バットを構える、swing = 振る（t = 振ってからのフレーム）、
+   * set = セットポジション、windup = 足を上げて振りかぶる（t = 0〜1）、throw = 腕を振って投げたあと（t = 投げてからのフレーム）。
+   * lefty = 左打ち・左投げ（左右を逆にする）
+   */
+  bb: { kind: 'stance' | 'swing' | 'set' | 'windup' | 'throw'; t: number; lefty: boolean } | null = null;
+  private batGroup: THREE.Group | null = null;
   /** 登場演出の大きさ（0 で見えない、1 でふつう。UR の登場で 0 からはずんで出てくる） */
   appear = 1;
   /** 分身として半透明で表示するとき（0 = 通常） */
@@ -2499,8 +2506,11 @@ export class FighterModel {
       bp.z = 0.1;
       this.buddy.rotation.y = Math.sin(time * 1.5) * 0.4;
     }
+    // 野球の動き
+    const bbk = this.bb ? bbKeys(this.bb.kind, this.bb.t, this.bb.lefty) : null;
+    if (bbk) Object.assign(target0, bbk.pose);
     // ポーズをいきなり切り替えず、ばねのように追いかけてなめらかにする（攻撃中は速く追いかける）
-    const p = this.smooth(target0, dt, v.state === 'attack');
+    const p = this.smooth(target0, dt, v.state === 'attack' || (!!this.bb && this.bb.kind !== 'stance' && this.bb.kind !== 'set'));
     this.updateSwings(v, p, time, dt);
     this.turnGroup.rotation.y = this.turn + p.spinY;
     this.spin.rotation.z = p.spinZ;
@@ -2513,6 +2523,16 @@ export class FighterModel {
     this.legL.rotation.x = p.legL;
     this.legR.rotation.x = p.legR;
     this.head.rotation.set(p.headTilt, 0, 0);
+    // 野球のバット：バットを持つ手（右打ちは右手）の先に、決めた向きで持たせる
+    if (bbk?.bat) {
+      if (!this.batGroup) this.batGroup = this.buildBat();
+      const lefty = this.bb!.lefty;
+      const arm = lefty ? this.armL : this.armR;
+      const hand = new THREE.Vector3(0, -0.42, 0).applyEuler(arm.rotation).add(arm.position);
+      this.batGroup.position.copy(hand);
+      this.batGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), bbk.bat);
+      this.batGroup.visible = true;
+    } else if (this.batGroup) this.batGroup.visible = false;
 
     // 表情：攻撃中はキリッ、被弾中は「><」、眠り・まばたきは閉じ目、勝利は笑顔
     const blinking = (time + this.blinkSeed) % 3.7 < 0.12;
@@ -2577,6 +2597,15 @@ export class FighterModel {
   }
 
   /** ばねのように目標のポーズを追いかける（少し行き過ぎて戻るので、動きに余韻が出る） */
+  /** 野球のバット（持つ所を原点に、+y の向きへ伸びる） */
+  private buildBat(): THREE.Group {
+    const g = new THREE.Group();
+    this.part(g, new THREE.CylinderGeometry(0.05, 0.026, 0.82, 10), this.toon(0xc89a5b), [0, 0.36, 0]);
+    this.part(g, new THREE.CylinderGeometry(0.034, 0.034, 0.03, 10), this.toon(0x3a2a1a), [0, -0.06, 0], { outline: false });
+    this.body.add(g);
+    return g;
+  }
+
   private smooth(t: Pose, dt: number, snappy: boolean): Pose {
     if (!this.cur) {
       this.cur = { ...t };
@@ -3721,4 +3750,60 @@ export class FighterModel {
     }
     this.outlineMat.dispose();
   }
+}
+
+
+/** 野球の動きのキーフレーム（右打ち・右投げで決めて、左は左右を逆にする） */
+interface BBKey {
+  armR: number;
+  armRz: number;
+  armL: number;
+  armLz: number;
+  legL: number;
+  legR: number;
+  spinY: number;
+  lean: number;
+  /** バットの向き（体の向きで、前 = +z、左 = +x） */
+  bat?: [number, number, number];
+}
+const BB_STANCE: BBKey = { armR: -2.3, armRz: 0.5, armL: -2.1, armLz: -0.6, legL: 0.12, legR: -0.12, spinY: -0.15, lean: 0.12, bat: [-0.35, 0.85, -0.4] };
+const BB_SWING: [number, BBKey][] = [
+  [0, BB_STANCE],
+  [2, { armR: -2.0, armRz: 0.45, armL: -1.9, armLz: -0.55, legL: -0.25, legR: 0.1, spinY: -0.3, lean: 0.15, bat: [-0.7, 0.45, -0.55] }],
+  [4, { armR: -1.5, armRz: 0.35, armL: -1.45, armLz: -0.35, legL: 0.2, legR: -0.2, spinY: 0.55, lean: 0.2, bat: [0.25, -0.05, 1] }],
+  [12, { armR: -1.9, armRz: 0.1, armL: -2.2, armLz: -0.6, legL: 0.15, legR: -0.35, spinY: 1.25, lean: 0.05, bat: [0.55, 0.55, -0.6] }],
+  [30, { armR: -1.9, armRz: 0.1, armL: -2.2, armLz: -0.6, legL: 0.15, legR: -0.35, spinY: 1.25, lean: 0.05, bat: [0.55, 0.55, -0.6] }],
+];
+const BB_SET: BBKey = { armR: -0.95, armRz: 0.55, armL: -0.95, armLz: -0.55, legL: 0, legR: 0, spinY: -0.35, lean: 0.05 };
+const BB_WINDUP: [number, BBKey][] = [
+  [0, BB_SET],
+  [0.4, { armR: -2.5, armRz: 0.35, armL: -2.5, armLz: -0.35, legL: -1.9, legR: 0.1, spinY: -1.2, lean: -0.12 }],
+  [0.75, { armR: 0.9, armRz: -1.1, armL: -1.5, armLz: 0.1, legL: -0.7, legR: 0.15, spinY: -1.2, lean: 0 }],
+  [1, { armR: 0.5, armRz: -1.6, armL: -1.25, armLz: 0.2, legL: -0.85, legR: 0.55, spinY: -0.85, lean: 0.1 }],
+];
+const BB_THROW: [number, BBKey][] = [
+  [0, { armR: -2.9, armRz: 0, armL: -0.5, armLz: 0.4, legL: -0.85, legR: 0.95, spinY: 0.3, lean: 0.5 }],
+  [8, { armR: -0.2, armRz: 0.7, armL: 0.4, armLz: 0.3, legL: -0.35, legR: -0.6, spinY: 0.6, lean: 0.6 }],
+  [24, BB_SET],
+];
+function bbLerp(keys: [number, BBKey][], t: number): BBKey {
+  let i = 0;
+  while (i < keys.length - 2 && t > keys[i + 1][0]) i++;
+  const [t0, a] = keys[i];
+  const [t1, b] = keys[i + 1];
+  const k = Math.max(0, Math.min(1, (t - t0) / Math.max(1e-6, t1 - t0)));
+  const m = (x: number, y: number) => x + (y - x) * k;
+  const out: BBKey = { armR: m(a.armR, b.armR), armRz: m(a.armRz, b.armRz), armL: m(a.armL, b.armL), armLz: m(a.armLz, b.armLz), legL: m(a.legL, b.legL), legR: m(a.legR, b.legR), spinY: m(a.spinY, b.spinY), lean: m(a.lean, b.lean) };
+  if (a.bat && b.bat) out.bat = [m(a.bat[0], b.bat[0]), m(a.bat[1], b.bat[1]), m(a.bat[2], b.bat[2])];
+  return out;
+}
+/** 野球の動きの姿勢と、バットの向き（バットを持たないときは null） */
+export function bbKeys(kind: 'stance' | 'swing' | 'set' | 'windup' | 'throw', t: number, lefty: boolean): { pose: Partial<Pose>; bat: THREE.Vector3 | null } {
+  const k = kind === 'stance' ? BB_STANCE : kind === 'swing' ? bbLerp(BB_SWING, t) : kind === 'set' ? BB_SET : kind === 'windup' ? bbLerp(BB_WINDUP, t) : bbLerp(BB_THROW, t);
+  // 左は左右を入れかえ、横の回転（z と体のひねり）を逆にする
+  const pose: Partial<Pose> = lefty
+    ? { armR: k.armL, armRz: -k.armLz, armL: k.armR, armLz: -k.armRz, legR: k.legL, legL: k.legR, spinY: -k.spinY, lean: k.lean, spinZ: 0, squash: 1, bob: 0 }
+    : { armR: k.armR, armRz: k.armRz, armL: k.armL, armLz: k.armLz, legL: k.legL, legR: k.legR, spinY: k.spinY, lean: k.lean, spinZ: 0, squash: 1, bob: 0 };
+  const bat = k.bat ? new THREE.Vector3(lefty ? -k.bat[0] : k.bat[0], k.bat[1], k.bat[2]).normalize() : null;
+  return { pose, bat };
 }

@@ -48,7 +48,7 @@ import { claimLogin, DUP_REFUND, GACHA_COST, LOGIN_REWARDS, loadWallet, PITY_LIM
 const URSP = '<i class="ur-sp" aria-hidden="true"></i>';
 import { COSTUMES, GACHA_COSTUMES, getCostume, rarityName } from '../shared/costumes';
 import { BaseballScreen, STADIUMS, type BBPadState } from './baseballScreen';
-import { BAT_SKILLS, bbRep, bbStats, PITCH_NAMES, PITCH_SKILLS, type Baseball } from '../shared/baseball';
+import { BAT_SKILLS, bbRep, bbStats, handText, PITCH_NAMES, PITCH_SKILLS, type Baseball } from '../shared/baseball';
 
 registerServiceWorker();
 preventZoomGestures();
@@ -558,7 +558,7 @@ function bbStatsHtml(charId: string): string {
   const r = bbRep(charId);
   const dots = (n: number) => `<span class="bs-dots">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</span>`;
   const pitches = r.pitches.map((k) => `${r.fav === k ? '<b class="bb-fav">★' : ''}${PITCH_NAMES[k]}${r.fav === k ? '</b>' : ''}`).join('・');
-  return `<div class="ball-stats bb-stats"><span class="tag">野球の性能</span>
+  return `<div class="ball-stats bb-stats"><span class="tag">野球の性能</span><span class="bs-row"><b>${handText(charId)}</b></span>
       <span class="bs-row">球速${dots(st.speed)}</span><span class="bs-row">変化${dots(st.brk)}</span><span class="bs-row">制球${dots(st.control)}</span>
       <span class="bs-row">ミート${dots(st.meet)}</span><span class="bs-row">パワー${dots(st.power)}</span></div>
     <div class="bb-reps">

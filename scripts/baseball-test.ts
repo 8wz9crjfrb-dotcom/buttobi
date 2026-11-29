@@ -1,5 +1,5 @@
 // 野球（CPUと1対1）の計算が意図どおりに動くかを確かめる
-import { Baseball, BBCpu, BB, zoneOut, bbRep, pitchShift, bbStats, ballPath, computePlay, FIELD_POS, type HitInit, type BBSetup, type PitchKind } from '../src/shared/baseball';
+import { Baseball, BBCpu, BB, zoneOut, hitsBatter, bbRep, pitchShift, bbStats, ballPath, computePlay, FIELD_POS, type HitInit, type BBSetup, type PitchKind } from '../src/shared/baseball';
 import { BTN_A, type InputState } from '../src/shared/types';
 
 let fail = 0;
@@ -331,9 +331,10 @@ const withChars = (pitcherChar: string, batterChar: string) => {
   su.players[1].charId = pitcherChar;
   return new Baseball(su);
 };
-const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8) => {
+const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8, skill = false) => {
   until(g, () => g.phase === 'aim');
   g.choosePitch(g.pitcher.slot, kind as never);
+  if (skill) g.toggleSkill(g.pitcher.slot);
   g.aim.x = x;
   g.aim.y = y;
   g.step(new Map([[g.pitcher.slot, { mx: 0, my: 0, buttons: BTN_A }]]));
@@ -343,7 +344,7 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8) => {
   until(g, () => g.phase === 'aim');
   g.choosePitch(g.pitcher.slot, 'slider');
   check('持ち球：持っていない球種は選べない（警備員はスライダーなし）', g.choice === 'straight' && !bbRep('guard').pitches.includes('slider'));
-  const fav = g.shiftOf('hacker', 'slider').x / pitchShift('slider', bbStats('hacker').brk).x;
+  const fav = Math.abs(g.shiftOf('hacker', 'slider').x / pitchShift('slider', bbStats('hacker').brk).x);
   check('得意球：変化球はよく曲がる（ハッカーのスライダー）', Math.abs(fav - BB.favBreak) < 1e-9, `${fav}倍`);
   check('得意球：ストレートが得意なら速い（トレーナー）', g.speedOf('trainer', 'straight') > g.speedOf('guard', 'straight'));
 }
@@ -351,8 +352,7 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8) => {
   // ロックオン：ゾーンの隅へ
   const g = withChars('guard', 'thief');
   until(g, () => g.phase === 'aim');
-  g.toggleSkill(g.pitcher.slot);
-  throwNow(g, 'straight', 0.1, 0.9);
+  throwNow(g, 'straight', 0.1, 0.9, true);
   const e = g.pitchInfo();
   check('固有球ロックオン：ゾーンの隅に来る', Math.abs(Math.abs(e.x) - (BB.zone.x - 0.03)) < 0.02 && Math.abs(e.y - (BB.zone.y2 - 0.04)) < 0.02, `x ${e.x.toFixed(2)} y ${e.y.toFixed(2)}`);
   check('固有球を使うと残りが1つ減る', g.skillsLeft(g.pitcher.slot) === BB.skillUses - 1 && g.pitchSkill === 'lockon');
@@ -362,8 +362,7 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8) => {
   const g = withChars('hacker', 'hacker');
   until(g, () => g.phase === 'aim');
   g.useBatSkill(g.batter.slot);
-  g.toggleSkill(g.pitcher.slot);
-  throwNow(g, 'slider', 0, 0.8);
+  throwNow(g, 'slider', 0, 0.8, true);
   const e = g.pitchInfo();
   check('打者の固有ハッキング：変化球が曲がらず、相手の固有球も消える', Math.abs(e.x) < 0.12 && g.pitchSkill === null && g.batSkill === 'hack', `x ${e.x.toFixed(2)}`);
 }
@@ -487,6 +486,19 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8) => {
   const b = runPitch(false, 12);
   check('オンライン：見送りの知らせが届くまで判定を待つ', b.server.lastCall === 'strike' || b.server.lastCall === 'ball', `判定 ${b.server.lastCall} / ${b.judgedAt}フレーム目`);
   check('オンライン：待ちすぎない（知らせが来なくても少しで見送り）', b.judgedAt <= b.server.pitchF + BB.remoteWait, `${b.judgedAt}`);
+}
+
+// ---- 左右：左投げは横の曲がりが逆、左打ちは反対側の体に当たるとデッドボール。球種を選ぶと固有球はやめる
+{
+  const g = withChars('hacker', 'thief');
+  const r = g.shiftOf('guard', 'slider').x;
+  const l = g.shiftOf('hacker', 'slider').x;
+  check('左投げのスライダーは右投げと逆へ曲がる', r < 0 && l > 0, `右投げ ${r.toFixed(2)} / 左投げ ${l.toFixed(2)}`);
+  check('左打ちは x のマイナス側の球が体に当たる', hitsBatter({ x: -0.65, y: 1 }, true) && !hitsBatter({ x: 0.65, y: 1 }, true));
+  until(g, () => g.phase === 'aim');
+  g.toggleSkill(g.pitcher.slot);
+  g.choosePitch(g.pitcher.slot, 'curve');
+  check('固有球を選んだあとに球種を選ぶと、固有球はやめる（上書きされない仕組み）', !g.choiceSkill && g.choice === 'curve');
 }
 
 void N;
