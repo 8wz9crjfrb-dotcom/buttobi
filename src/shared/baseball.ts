@@ -146,8 +146,8 @@ export const BB = {
   perSpeed: 0.025,
   breakSlow: 0.84,
   /** 変化球の曲がる量（ホームベースでのずれ。曲がり3のとき）と、1段階ごとの差 */
-  brk: 0.3,
-  perBrk: 0.07,
+  brk: 0.22,
+  perBrk: 0.035,
   /** 変化球が曲がり始める所（投げてからホームベースまでの割合）。手元で曲がるほど打ちにくい */
   breakStart: 0.42,
   /** 打つとき、球が来る所の予告を出し始める所（投げてからホームベースまでの割合） */
@@ -161,7 +161,7 @@ export const BB = {
   /** 固有技を使える回数（1試合・投打合わせて） */
   skillUses: 2,
   /** 得意球：変化球は曲がりがこの倍、ストレートは速さがこの倍 */
-  favBreak: 1.3,
+  favBreak: 1.15,
   favSpeed: 1.06,
   /** バットの当たる範囲（横長のだ円）：ミートの丸の半径に対する横・縦の大きさと、芯（いちばん強く飛ぶ所）の大きさ */
   batW: 2.1,
@@ -213,6 +213,11 @@ export const BB = {
   safeMargin: 50,
   /** 塁にいた走者が、送球より遅れてもこれ（フレーム）までなら次の塁へ突っ込む（際どいプレーで刺せることがある） */
   runnerDare: 10,
+  /** ダブルプレーで、塁で捕ってから1塁へ投げるまで（フレーム） */
+  relayTransfer: 12,
+  /** 内野ゴロの間に3塁走者がホームをねらう目安（フレーム）と、守備がタッチプレーでホームに投げる目安（フレーム） */
+  runnerDare3: 40,
+  tagMargin: 25,
   /** 塁と塁の間（m） */
   basePath: 20.03,
   /** 1イニングの打席の数（チームごと） */
@@ -244,7 +249,7 @@ export const PITCH_SPECS: Record<PitchKind, { speed: number; x: number; y: numbe
 };
 
 export type BBPhase = 'ready' | 'aim' | 'pitch' | 'call' | 'hit' | 'result' | 'change' | 'end';
-export type BBResult = 'single' | 'double' | 'triple' | 'homer' | 'walk' | 'hbp' | 'strikeout' | 'groundout' | 'flyout' | 'lineout' | 'fc';
+export type BBResult = 'single' | 'double' | 'triple' | 'homer' | 'walk' | 'hbp' | 'strikeout' | 'groundout' | 'flyout' | 'lineout' | 'fc' | 'dp';
 export type BBCall = 'strike' | 'ball' | 'foul' | 'whiff';
 
 export interface BBPlayer {
@@ -862,9 +867,10 @@ export class Baseball {
     const dy = ey * 0.75;
     // 低いボール球はゴロ、高いボール球はポップフライになりやすい
     const lowHigh = p.y < BB.zone.y1 ? -(BB.zone.y1 - p.y) * 45 : p.y > BB.zone.y2 ? (p.y - BB.zone.y2) * 60 : 0;
-    const launch = clamp(16 - dy * 38 + lowHigh + (this.rng.next() - 0.5) * 8, -12, 62);
+    // 芯を外すほど、上下のずれが大きく効き（ゴロ・フライ）、当たり方もばらつく（凡打が増える）
+    const launch = clamp(16 - dy * 38 * (1 + core * 0.9) + lowHigh + (this.rng.next() - 0.5) * (8 + 28 * core), -15, 68);
     // タイミングが早いと引っ張り（右打ちなので左＝3塁側、x のプラス）、遅いと流し（右）
-    const spray = (bbHand(this.batter.charId).bat === 'L' ? 1 : -1) * diff * 7 + (this.rng.next() - 0.5) * 10;
+    const spray = (bbHand(this.batter.charId).bat === 'L' ? 1 : -1) * diff * 7 + (this.rng.next() - 0.5) * (10 + 14 * core);
     this.events.push({ k: 'contact', q });
     const la = (launch * Math.PI) / 180;
     const sa = (spray * Math.PI) / 180;
@@ -886,7 +892,7 @@ export class Baseball {
   /** 打球からプレーを決めて、打球の画面にする */
   beginPlay(h: HitInit): void {
     const h0: HitInit = { x: h.x, y: h.y, z: h.z, vx: h.vx, vy: h.vy, vz: h.vz, spray: h.spray, launch: h.launch };
-    this.play = computePlay(++this.playNo, h0, this.bases, this.runners, this.batter.slot, this.batSkill === 'dash');
+    this.play = computePlay(++this.playNo, h0, this.bases, this.runners, this.batter.slot, this.batSkill === 'dash', this.outs);
     this.playT = 0;
     this.phase = 'hit';
     this.timer = 0;
@@ -1284,9 +1290,13 @@ export interface BBPlay {
   end: number;
   result: BBResult | 'foul';
   /** 走者（打った人は from = -1）：どの塁からどの塁まで走るか（3 = ホーム）、out = 送球でアウト */
-  runners: { slot: number; from: number; to: number; out?: boolean }[];
+  runners: { slot: number; from: number; to: number; out?: boolean; start?: number }[];
   /** 打った人以外がアウトになったとき（「2塁でアウト」など） */
   note?: string;
+  /** 2つ目の送球（ダブルプレーで1塁へ）：投げる先・投げるフレーム・届くフレーム */
+  relayTo?: number;
+  relayAt?: number;
+  relayArrive?: number;
 }
 
 /** フェンスまでの距離（打球の向きで変わる） */
@@ -1358,7 +1368,7 @@ export function ballPath(h: HitInit, frames = 600): { p: number[]; land: number;
  * 打球から、守備（だれがいつどこで捕るか）・送球・走塁・結果を決める。
  * bases・runners = 打つ前の塁の状態、batterSlot = 打った人、dash = 「快足」（走るのが速い）
  */
-export function computePlay(id: number, h0: HitInit, bases: boolean[], runners: number[], batterSlot: number, dash: boolean): BBPlay {
+export function computePlay(id: number, h0: HitInit, bases: boolean[], runners: number[], batterSlot: number, dash: boolean, outs = 0): BBPlay {
   const { p, land, homer } = ballPath(h0);
   const n = p.length / 3;
   const at = (t: number) => {
@@ -1450,6 +1460,28 @@ export function computePlay(id: number, h0: HitInit, bases: boolean[], runners: 
     play.throwArrive = Math.round(tThrow(1));
     play.end = tf + 40;
     play.runners.push({ slot: batterSlot, from: -1, to: 0, out: true });
+    // タッチアップ：アウトが2つ未満なら、3塁・2塁の走者は捕ったあとに次の塁をねらう（際どくなければ）
+    if (outs + 1 < BB.outsPerHalf) {
+      const start = tf + 3;
+      const arriveT = (from: number) => start + (60 * BB.basePath) / runV;
+      let lead: (typeof play.runners)[number] | null = null;
+      for (const i of [2, 1]) {
+        if (!bases[i] || (i === 1 && bases[2])) continue;
+        if (arriveT(i) - tThrow(i + 1) >= BB.runnerDare) continue;
+        const r = { slot: runners[i] ?? -1, from: i, to: i + 1, start };
+        play.runners.push(r);
+        if (!lead) lead = r;
+      }
+      if (lead) {
+        play.throwTo = lead.to;
+        play.throwArrive = Math.round(tThrow(lead.to));
+        if (arriveT(lead.from) - tThrow(lead.to) > 2) {
+          lead.out = true;
+          play.note = `${['1塁', '2塁', '3塁', 'ホーム'][lead.to]}でアウト（タッチアップ）`;
+        } else play.note = lead.to === 3 ? '犠牲フライ' : 'タッチアップ';
+        play.end = Math.round(Math.max(play.throwArrive, arriveT(lead.from))) + 20;
+      }
+    }
     return play;
   }
   play.kind = 'field';
@@ -1476,14 +1508,23 @@ export function computePlay(id: number, h0: HitInit, bases: boolean[], runners: 
     if (ahead < 3 && k - 1 >= ahead) k = Math.max(1, ahead);
   } else {
     const forced = [bases[0], bases[0] && bases[1], bases[0] && bases[1] && bases[2]];
-    for (let i = 2; i >= 0; i--) if (bases[i] && forced[i]) play.runners.push({ slot: runners[i] ?? -1, from: i, to: i + 1 });
+    for (let i = 2; i >= 0; i--) {
+      if (!bases[i]) continue;
+      // 押し出される人は進む。押し出されない人（3塁・2塁）は、アウトが2つ未満で、送球に明らかに負けないなら次の塁をねらう
+      // 3塁の走者はゴロの間にホームを積極的にねらう
+      const dare = i === 2 ? BB.runnerDare3 : BB.runnerDare;
+      if (forced[i] || (i >= 1 && outs < 2 && arrive(i, i + 1) - tThrow(i + 1) < dare)) play.runners.push({ slot: runners[i] ?? -1, from: i, to: i + 1, ...(forced[i] ? {} : { start: BB.runStart - 8 }) });
+    }
   }
+  // 押し出しでない走者（タッチが必要）は、はっきり刺せるときだけねらう。それ以外は確実に1塁でアウトを取る
+  const isForced = (r: (typeof play.runners)[number]) => r.from < 0 || r.start === undefined;
   play.runners.push({ slot: batterSlot, from: -1, to: k >= 1 ? Math.min(3, k - 1) : 0 });
   // 刺せる走者がいれば、いちばん先の走者を刺しに、その塁へ投げる
   let target: (typeof play.runners)[number] | null = null;
   for (const r of play.runners) {
     if (r.to <= r.from) continue;
-    if (arrive(r.from, r.to) - tThrow(r.to) > 2 && (!target || r.to > target.to)) target = r;
+    const margin = arrive(r.from, r.to) - tThrow(r.to);
+    if (margin > (k === 0 && !isForced(r) ? BB.tagMargin : 2) && (!target || r.to > target.to)) target = r;
   }
   const bat = play.runners[play.runners.length - 1];
   if (target) {
@@ -1502,6 +1543,21 @@ export function computePlay(id: number, h0: HitInit, bases: boolean[], runners: 
   }
   if (target && target !== bat) play.note = `${baseName[target.to]}でアウト`;
   play.end = Math.round(Math.max(play.throwArrive, arrive(-1, bat.to))) + 20;
+  // ダブルプレー：内野ゴロで先の走者を（押し出しで）刺したあと、1塁へ転送して打った人も刺す
+  if (k === 0 && target && target !== bat && outs + 1 < BB.outsPerHalf && target.to >= 1) {
+    const relayAt = play.throwArrive + BB.relayTransfer;
+    const relayArrive = relayAt + (60 * Math.hypot(BASES[0][0] - BASES[target.to][0], BASES[0][1] - BASES[target.to][1])) / BB.throwV;
+    if (relayArrive < arrive(-1, 0) - 2) {
+      bat.out = true;
+      play.result = 'dp';
+      play.bases = 0;
+      play.relayTo = 0;
+      play.relayAt = Math.round(relayAt);
+      play.relayArrive = Math.round(relayArrive);
+      play.note = undefined;
+      play.end = play.relayArrive + 25;
+    }
+  }
   return play;
 }
 
@@ -1516,6 +1572,7 @@ export const BB_RESULT_NAMES: Record<BBResult, string> = {
   homer: 'ホームラン',
   walk: 'フォアボール',
   fc: 'フィルダースチョイス',
+  dp: 'ダブルプレー',
   hbp: 'デッドボール',
   strikeout: '三振',
   groundout: 'ゴロアウト',

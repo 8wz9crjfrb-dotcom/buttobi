@@ -55,6 +55,7 @@ export class BaseballScreen {
   private breakEnd!: THREE.Mesh;
   /** 打つとき：球がホームベースに来る所の予告（来る直前に出る） */
   private arrive!: THREE.Group;
+  private arriveBall!: THREE.Mesh;
   /** 球種を選んでいるところ（投げる番の最初と、「球種選択」を押したとき） */
   private selecting = false;
   private lastAimPa = '';
@@ -295,12 +296,15 @@ export class BaseballScreen {
     this.arrive = new THREE.Group();
     const arMat = new THREE.MeshBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.95, side: THREE.DoubleSide });
     const arRing = new THREE.Mesh(new THREE.RingGeometry(0.1, 0.125, 32), arMat);
-    const arDot = new THREE.Mesh(new THREE.CircleGeometry(0.025, 12), arMat);
-    for (const m of [arRing, arDot]) {
+    // 丸の中には球の回転を映す（縫い目の向きと回り方で球種を読む）
+    const arBall = new THREE.Mesh(new THREE.SphereGeometry(0.085, 18, 12), new THREE.MeshBasicMaterial({ map: seamTex, depthTest: false }));
+    this.arriveBall = arBall;
+    for (const m of [arRing, arBall]) {
       m.renderOrder = 8;
       this.arrive.add(m);
       this.disposables.push(m.geometry);
     }
+    this.disposables.push(arBall.material as THREE.Material);
     this.disposables.push(arMat);
     this.arrive.visible = false;
     s.add(this.arrive);
@@ -697,6 +701,8 @@ export class BaseballScreen {
     if (b >= 0) {
       const cover = b === 0 ? (pl.f === 2 ? 0 : 2) : b === 1 ? (pl.f === 4 ? 3 : 4) : b === 2 ? (pl.f === 5 ? 4 : 5) : 1;
       if (i === cover) return toward(BASES[b][0] + (b === 0 ? 0.6 : 0), BASES[b][1] - 0.6, BB.fieldReact, Math.min(pl.throwArrive, pl.tf + 30));
+      // ダブルプレーの転送はファーストが1塁で受ける
+      if (pl.relayTo === 0 && i === 2 && pl.f !== 2) return toward(BASES[0][0] + 0.6, BASES[0][1] - 0.6, BB.fieldReact, pl.tf + 30);
     }
     return { x: home.x, z: home.z, run: false };
   }
@@ -706,6 +712,14 @@ export class BaseballScreen {
     const g = this.game;
     if ((pl.kind !== 'catch' && pl.kind !== 'field') || t < pl.tf) return g.playBall(t);
     if (pl.throwTo < 0 || t < pl.throwAt) return { x: pl.fx, y: 1.1, z: pl.fz };
+    // ダブルプレー：塁で受けてから1塁へ転送
+    if (pl.relayTo !== undefined && pl.relayAt !== undefined && pl.relayArrive !== undefined && t >= pl.throwArrive) {
+      const a = BASES[pl.throwTo];
+      const r = BASES[pl.relayTo];
+      if (t < pl.relayAt) return { x: a[0], y: 1.1, z: a[1] };
+      const k2 = Math.min(1, (t - pl.relayAt) / Math.max(1, pl.relayArrive - pl.relayAt));
+      return { x: a[0] + (r[0] - a[0]) * k2, y: 1.1 + Math.sin(k2 * Math.PI) * 1.2, z: a[1] + (r[1] - a[1]) * k2 };
+    }
     const to = BASES[pl.throwTo];
     const k = Math.min(1, (t - pl.throwAt) / Math.max(1, pl.throwArrive - pl.throwAt));
     const d = Math.hypot(to[0] - pl.fx, to[1] - pl.fz);
@@ -713,17 +727,17 @@ export class BaseballScreen {
   }
 
   /** 走者の位置：from（-1 = ホーム）から to（3 = ホーム）まで塁をまわる */
-  private runnerAt(from: number, to: number, t: number): { x: number; z: number; turn: number; run: boolean; done: boolean } {
+  private runnerAt(from: number, to: number, t: number, start = BB.runStart): { x: number; z: number; turn: number; run: boolean; done: boolean } {
     const pts: [number, number][] = [[0, 0], BASES[0], BASES[1], BASES[2], [0, 0]];
     const a = from + 1;
     const b = to + 1;
-    let d = (BB.runV * Math.max(0, t - BB.runStart)) / 60;
+    let d = (BB.runV * Math.max(0, t - start)) / 60;
     for (let i = a; i < b; i++) {
       const [x0, z0] = pts[i];
       const [x1, z1] = pts[i + 1];
       const seg = Math.hypot(x1 - x0, z1 - z0);
       const turn = Math.atan2(x1 - x0, z1 - z0);
-      if (d <= seg) return { x: x0 + ((x1 - x0) * d) / seg, z: z0 + ((z1 - z0) * d) / seg, turn, run: t > BB.runStart, done: false };
+      if (d <= seg) return { x: x0 + ((x1 - x0) * d) / seg, z: z0 + ((z1 - z0) * d) / seg, turn, run: t > start, done: false };
       d -= seg;
     }
     const [x, z] = pts[b];
@@ -761,7 +775,7 @@ export class BaseballScreen {
       for (const r of pl.runners) {
         const p = who(r.slot);
         if (!p) continue;
-        const at = this.runnerAt(r.from, r.to, t);
+        const at = this.runnerAt(r.from, r.to, t, r.start);
         // アウトになった人・ホームにかえった人は、少しして消える
         if (at.done && (r.out || r.to === 3) && t > pl.end + 30) continue;
         this.place(this.extra(`r${r.from}`, p.charId, p.costume, p.team), p.charId, at.x - (at.done ? 0.8 : 0), at.z, at.turn, at.run ? 'run' : 'idle', null, 0, dt);
@@ -841,8 +855,8 @@ export class BaseballScreen {
       } else if (k === 'curve') {
         // 縦の順回転（前に転がるように）＋少し横
         this.ball.rotateX(0.45 * step);
-        this.ball.rotateY(-0.15 * step);
-      } else this.ball.rotateY(0.5 * (k === 'shoot' ? 1 : -1) * step);
+        this.ball.rotateY(0.15 * g.pitchSide * step);
+      } else this.ball.rotateY(0.5 * g.pitchSide * step);
     } else if (g.phase === 'hit') this.ball.rotateX(0.4 * dt * 60);
     // 残像：投げた球の通り道
     if (g.phase === 'pitch' && g.windup <= 0) {
@@ -897,11 +911,15 @@ export class BaseballScreen {
     const showArrive = role === 'bat' && g.phase === 'pitch' && (predict ? g.pitchT <= g.pitchF : g.windup <= 0 && g.pitchT >= showAt && g.pitchT <= g.pitchF);
     this.arrive.visible = showArrive;
     if (showArrive) {
-      const info = g.pitchInfo();
       const t = g.windup > 0 ? 0 : Math.min(1, Math.max(0, g.pitchT - (predict ? 0 : showAt)) / Math.max(1, g.pitchF - (predict ? 0 : showAt)));
-      // バグ球：予告もずれる
+      // 黄色い丸は、今の球の高さ・左右に合わせて動く（変化球は途中から丸も曲がる）。「予測」のときだけ来る所を先に出す
+      const now = predict ? g.pitchInfo() : g.pitchPos(Math.min(g.pitchT, g.pitchF));
+      // バグ球：丸もずれる
       const off = g.pitchSkill === 'bug' ? g.fakeOff : { x: 0, y: 0 };
-      this.arrive.position.set(info.x + off.x, info.y + off.y, 0);
+      this.arrive.position.set(now.x + off.x, now.y + off.y, 0);
+      // 丸の中の球は、本物の球と同じように回る
+      this.arriveBall.quaternion.copy(this.ball.quaternion);
+      this.arriveBall.visible = !g.ballHidden;
       this.arrive.scale.setScalar(2.2 - 1.2 * t);
       (this.arrive.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.opacity = 0.55 + 0.4 * t;
     }
@@ -1001,7 +1019,7 @@ export class BaseballScreen {
       const lit = [false, false, false];
       for (const r of pl.runners) {
         if (r.out && g.playT >= pl.end) continue;
-        const a = this.runnerAt(r.from, r.to, g.playT);
+        const a = this.runnerAt(r.from, r.to, g.playT, r.start);
         if (a.done && r.to < 3) lit[r.to] = true;
         else if (!a.done && r.from >= 0 && g.playT <= BB.runStart) lit[r.from] = true;
       }
@@ -1119,7 +1137,7 @@ export class BaseballScreen {
     const help = this.ui.querySelector<HTMLElement>('.bb-help')!;
     help.innerHTML =
       role === 'bat'
-        ? 'あなたが打つ番：画面を<b>指でなぞってバット</b>を球に合わせ、<b>指を離すと振る</b>（紫が当たる所・緑の丸が芯・黄色の丸が球の来る所）'
+        ? 'あなたが打つ番：画面を<b>指でなぞってバット</b>を球に合わせ、<b>指を離すと振る</b>（紫が当たる所・緑の丸が芯。黄色の丸は球の位置で、中の球の回転で球種が分かる）'
         : role === 'pitch'
           ? this.selecting
             ? '<b>球種</b>をタップ、またはスティックを倒して選ぶ（曲がる向きに並んでいます）'

@@ -230,9 +230,9 @@ const pitchAt = (x: number, y: number) => (g: Baseball) => {
   check('球種：選んだ球種で投げる', st.type === 'straight' && sl.type === 'slider' && cu.type === 'curve' && fo.type === 'fork' && sh.type === 'shoot');
   // 狙い（投げ出す向き）は同じ。ホームベースでは球種の向きへ大きくずれる。前半はまっすぐ（曲がらない）
   check('球種：前半はどれも同じ道筋（手元で曲がる）', Math.abs(sl.ex - st.ex) < 0.01 && Math.abs(sh.ex - st.ex) < 0.01, `前半 x ${st.ex.toFixed(3)} / ${sl.ex.toFixed(3)}`);
-  check('球種：スライダーは外へ（x がマイナスへ）大きく曲がる', sl.x < st.x - 0.3, `ホームで x ${sl.x.toFixed(2)}`);
-  check('球種：シュートは内へ（x がプラスへ）曲がる', sh.x > st.x + 0.25, `ホームで x ${sh.x.toFixed(2)}`);
-  check('球種：フォーク・カーブは大きく落ちる', fo.y < st.y - 0.35 && cu.y < st.y - 0.35, `ホームで y ストレート${st.y.toFixed(2)} フォーク${fo.y.toFixed(2)} カーブ${cu.y.toFixed(2)}`);
+  check('球種：スライダーは外へ（x がマイナスへ）大きく曲がる', sl.x < st.x - 0.18, `ホームで x ${sl.x.toFixed(2)}`);
+  check('球種：シュートは内へ（x がプラスへ）曲がる', sh.x > st.x + 0.15, `ホームで x ${sh.x.toFixed(2)}`);
+  check('球種：フォーク・カーブは大きく落ちる', fo.y < st.y - 0.2 && cu.y < st.y - 0.2, `ホームで y ストレート${st.y.toFixed(2)} フォーク${fo.y.toFixed(2)} カーブ${cu.y.toFixed(2)}`);
   check('球種：ストレートがいちばん速く、カーブがいちばん遅い', st.kmh > sl.kmh && sl.kmh > cu.kmh && fo.kmh > cu.kmh);
   const g = new Baseball(setup());
   until(g, () => g.phase === 'aim');
@@ -510,7 +510,16 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8, skill = false) => {
   };
   const pl = computePlay(9, hit(28, -4, 14), [true, false, false], [5, -1, -1], 0, false);
   const r1 = pl.runners.find((r) => r.from === 0);
-  check('送球：1塁走者がいるショートゴロは2塁へ投げてフォースアウト（打った人は1塁）', pl.throwTo === 1 && !!r1?.out && pl.result === 'fc' && pl.runners.some((r) => r.from === -1 && r.to === 0 && !r.out), `${pl.result} 送球先 ${pl.throwTo}`);
+  check('送球：1塁走者がいるショートゴロは2塁でフォースアウト→1塁へ転送してダブルプレー', pl.throwTo === 1 && !!r1?.out && pl.result === 'dp' && pl.relayTo === 0 && pl.runners.some((r) => r.from === -1 && r.out), `${pl.result} 送球先 ${pl.throwTo}→${pl.relayTo}`);
+  // 2アウトならダブルプレーはねらわない（2塁で3つ目のアウト）
+  const pl2 = computePlay(9, hit(28, -4, 14), [true, false, false], [5, -1, -1], 0, false, 2);
+  check('送球：2アウトなら2塁で3つ目のアウトを取るだけ', pl2.result === 'fc' && pl2.relayTo === undefined, pl2.result);
+  // 犠牲フライ：3塁走者がいてセンターへの深いフライ
+  const sf = computePlay(9, hit(34, 40, 0), [false, false, true], [-1, -1, 5], 0, false, 0);
+  check('タッチアップ：3塁走者が深いフライでホームへかえる（犠牲フライ）', sf.result === 'flyout' && sf.runners.some((r) => r.from === 2 && r.to === 3 && !r.out), `${sf.result} ${sf.note ?? ''}`);
+  // ゴロの間に3塁走者がかえる
+  const gr = computePlay(9, hit(26, -5, -12), [false, false, true], [-1, -1, 5], 0, false, 0);
+  check('ゴロの間に3塁走者がかえる（打った人は1塁でアウト）', gr.result === 'groundout' && gr.runners.some((r) => r.from === 2 && r.to === 3 && !r.out), gr.result);
   // 試合の中でも：アウトが1つ増え、打った人が1塁に残る
   const g = new Baseball(setup());
   until(g, () => g.phase === 'aim');
@@ -519,7 +528,8 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8, skill = false) => {
   const bat = g.batter.slot;
   g.beginPlay(hit(28, -4, 14));
   until(g, () => g.phase !== 'hit');
-  check('送球：フォースアウトでアウトが1つ増え、打った人が1塁に残る', g.outs === 1 && g.bases.join() === 'true,false,false' && g.runners[0] === bat, `アウト ${g.outs} 塁 ${g.runners.join(',')}`);
+  check('送球：ダブルプレーでアウトが2つ増え、塁にはだれも残らない', g.outs === 2 && g.bases.join() === 'false,false,false', `アウト ${g.outs} 塁 ${g.runners.join(',')}`);
+  void bat;
 }
 
 void N;
