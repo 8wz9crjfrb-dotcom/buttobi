@@ -501,6 +501,27 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8, skill = false) => {
   check('固有球を選んだあとに球種を選ぶと、固有球はやめる（上書きされない仕組み）', !g.choiceSkill && g.choice === 'curve');
 }
 
+// ---- 送球：刺せる走者がいる塁へ投げる（1塁に走者がいてショートゴロなら2塁でフォースアウト）
+{
+  const hit = (speed: number, launch: number, spray: number): HitInit => {
+    const la = (launch * Math.PI) / 180;
+    const sa = (spray * Math.PI) / 180;
+    return { x: 0, y: 0.8, z: 0.3, vx: Math.cos(la) * Math.sin(sa) * speed, vy: Math.sin(la) * speed, vz: Math.cos(la) * Math.cos(sa) * speed, spray, launch };
+  };
+  const pl = computePlay(9, hit(28, -4, 14), [true, false, false], [5, -1, -1], 0, false);
+  const r1 = pl.runners.find((r) => r.from === 0);
+  check('送球：1塁走者がいるショートゴロは2塁へ投げてフォースアウト（打った人は1塁）', pl.throwTo === 1 && !!r1?.out && pl.result === 'fc' && pl.runners.some((r) => r.from === -1 && r.to === 0 && !r.out), `${pl.result} 送球先 ${pl.throwTo}`);
+  // 試合の中でも：アウトが1つ増え、打った人が1塁に残る
+  const g = new Baseball(setup());
+  until(g, () => g.phase === 'aim');
+  g.bases = [true, false, false];
+  g.runners = [1, -1, -1];
+  const bat = g.batter.slot;
+  g.beginPlay(hit(28, -4, 14));
+  until(g, () => g.phase !== 'hit');
+  check('送球：フォースアウトでアウトが1つ増え、打った人が1塁に残る', g.outs === 1 && g.bases.join() === 'true,false,false' && g.runners[0] === bat, `アウト ${g.outs} 塁 ${g.runners.join(',')}`);
+}
+
 void N;
 
 process.exit(fail ? 1 : 0);

@@ -593,7 +593,8 @@ export class BaseballScreen {
       case 'result': {
         const name = BB_RESULT_NAMES[e.r];
         const hit = e.r === 'single' || e.r === 'double' || e.r === 'triple' || e.r === 'homer' || e.r === 'walk' || e.r === 'hbp';
-        say(`${name}${e.r === 'homer' ? '！！' : hit ? '！' : ''}${e.runs > 0 ? `<small>${e.runs}点！</small>` : ''}`, e.r === 'homer' ? 'homer' : hit ? 'hit' : 'out');
+        const note = e.note ? `<small>${e.note}！</small>` : '';
+        say(`${name}${e.r === 'homer' ? '！！' : hit ? '！' : ''}${note}${e.runs > 0 ? `<small>${e.runs}点！</small>` : ''}`, e.r === 'homer' ? 'homer' : hit ? 'hit' : 'out');
         this.hooks.sound(e.r === 'homer' ? 'homer' : hit ? 'cheer' : 'out');
         break;
       }
@@ -931,8 +932,8 @@ export class BaseballScreen {
       pitcherCam = true;
     } else {
       // キャッチャーの少し後ろ・バッターの肩ごしに、ピッチャーを見る
-      // 左打ちはバッターが反対側に立つので、カメラも反対の肩ごしに
-      cp.set(bbHand(g.batter.charId).bat === 'L' ? 0.25 : -0.25, 1.45, -3.2);
+      // 右打ちも左打ちも、ホームベースとストライクゾーンが画面のまん中に来るように、真後ろから見る
+      cp.set(0, 1.45, -3.2);
       look.set(0, 1.0, 8);
       fov = 42;
     }
