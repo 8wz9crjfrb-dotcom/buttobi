@@ -847,16 +847,17 @@ export class BaseballScreen {
     if (g.phase === 'pitch' && g.windup <= 0) {
       const step = dt * 60;
       const k = g.pitchType;
-      if (k === 'straight') this.ball.rotateX(-0.55 * step);
-      else if (k === 'fork') {
+      if (k === 'fork') {
         // ほとんど回らない（ゆらゆら）
         this.ball.rotateX(0.04 * step);
         this.ball.rotateZ(Math.sin(this.time * 9) * 0.03);
-      } else if (k === 'curve') {
-        // 縦の順回転（前に転がるように）＋少し横
-        this.ball.rotateX(0.45 * step);
-        this.ball.rotateY(0.15 * g.pitchSide * step);
-      } else this.ball.rotateY(0.5 * g.pitchSide * step);
+      } else {
+        // 曲がる向きに回す（球はホームへ向かって進むので、曲がる向き (dx, dy) に対して回転の軸は (dy, -dx, 0)）。ストレートは上へ伸びる逆回転
+        const sh = k === 'straight' ? { x: 0, y: 1 } : g.shiftOf(g.pitcher.charId, k);
+        const len = Math.hypot(sh.x, sh.y) || 1;
+        const axis = new THREE.Vector3(sh.y / len, -sh.x / len, 0);
+        this.ball.rotateOnWorldAxis(axis, (k === 'straight' ? 0.55 : 0.45) * step);
+      }
     } else if (g.phase === 'hit') this.ball.rotateX(0.4 * dt * 60);
     // 残像：投げた球の通り道
     if (g.phase === 'pitch' && g.windup <= 0) {
@@ -920,7 +921,8 @@ export class BaseballScreen {
       // 丸の中の球は、本物の球と同じように回る
       this.arriveBall.quaternion.copy(this.ball.quaternion);
       this.arriveBall.visible = !g.ballHidden;
-      this.arrive.scale.setScalar(2.2 - 1.2 * t);
+      // 大きさはいつも同じ（ホームベースに来たときの大きさ）
+      this.arrive.scale.setScalar(1);
       (this.arrive.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.opacity = 0.55 + 0.4 * t;
     }
     // 打つとき：黄色い丸が出る少し前から、ストライクゾーンの枠を消す（際どい球はストライクかボールか分かりにくく）。判定が出たらまた出す
@@ -1050,44 +1052,23 @@ export class BaseballScreen {
     const g = this.game;
     const id = g.pitcher.charId;
     const r = bbRep(id);
-    const short: Record<PitchKind, string> = { straight: '直', slider: 'スラ', curve: 'カーブ', fork: 'フォーク', shoot: 'シュート' };
-    const cx = 55;
-    const cy = 22;
-    const k = 36;
-    let arrows = '';
+    // 変化球を1行ずつ：曲がる向きの矢印（バッターから見た向き）と、曲がる大きさ（●の数）。重ならないように並べる
+    const maxShift = 0.32;
+    let rows = '';
     for (const kind of r.pitches) {
       if (kind === 'straight') continue;
       const sh = g.shiftOf(id, kind);
-      // バッター視点では、画面の右が x のマイナス側
-      let dx = -sh.x * k;
-      let dy = -sh.y * k;
-      const len = Math.hypot(dx, dy);
-      if (len > 30) {
-        dx *= 30 / len;
-        dy *= 30 / len;
-      }
-      const ex = cx + dx;
-      const ey = cy + dy;
+      // バッター視点では、画面の右が x のマイナス側。画面の角度（右が0度、下がプラス）
+      const ang = (Math.atan2(-sh.y, -sh.x) * 180) / Math.PI;
+      const lv = Math.max(1, Math.min(5, Math.round((Math.hypot(sh.x, sh.y) / maxShift) * 5)));
       const fav = r.fav === kind;
-      const col = fav ? '#ffd23f' : '#ffffff';
-      const ux = dx / (Math.hypot(dx, dy) || 1);
-      const uy = dy / (Math.hypot(dx, dy) || 1);
-      // 真下・真上の矢印の名前は左に寄せる（斜めの矢印の名前と重ならないように）
-      const side = ux > 0.35 ? 1 : ux < -0.35 ? -1 : 0;
-      const lx = side ? ex + ux * 6 : ex - 5;
-      const ly = side ? ey + uy * 6 + 3 : ey + 4;
-      const anchor = side > 0 ? 'start' : 'end';
-      arrows += `<line x1="${cx}" y1="${cy}" x2="${ex.toFixed(1)}" y2="${ey.toFixed(1)}" stroke="${col}" stroke-width="2.4" marker-end="url(#bbah${fav ? 'f' : ''})"/>`;
-      arrows += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${anchor}" fill="${col}">${fav ? '★' : ''}${short[kind]}</text>`;
+      rows += `<div class="bb-rep-row${fav ? ' fav' : ''}"><i class="bb-rep-arrow" style="transform:rotate(${ang.toFixed(0)}deg)">➜</i><b>${fav ? '★' : ''}${PITCH_NAMES[kind]}</b><span class="bb-rep-lv">${'●'.repeat(lv)}${'○'.repeat(5 - lv)}</span></div>`;
     }
     const st = pitchKmh(g.speedOf(id, 'straight'));
     const left = g.skillsLeft(g.pitcher.slot);
     const dots = Array.from({ length: BB.skillUses }, (_, i) => `<i class="${i < left ? 'on' : ''}"></i>`).join('');
     return `<div class="bb-rep-st">${handText(id).slice(0, 3)} ／ ${r.fav === 'straight' ? '★' : ''}ストレート ${st}km/h</div>
-      <svg viewBox="0 0 110 62" width="110" height="62"><defs>
-        <marker id="bbah" markerWidth="6" markerHeight="6" refX="3" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#fff"/></marker>
-        <marker id="bbahf" markerWidth="6" markerHeight="6" refX="3" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#ffd23f"/></marker>
-      </defs><circle cx="${cx}" cy="${cy}" r="5" fill="#fff" stroke="#c33" stroke-width="1"/>${arrows}</svg>
+      <div class="bb-rep-rows">${rows}</div>
       <div class="bb-rep-sk">固有球「${PITCH_SKILLS[r.ps].name}」<span class="bb-dots">${dots}</span></div>`;
   }
 
