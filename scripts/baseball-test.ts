@@ -569,6 +569,24 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8, skill = false) => {
   check('MVP：ホームランとヒットを打った人', bbMvp(g) === 0, String(bbMvp(g)));
 }
 
+// ---- 打者の固有技は、投手が投げるまで相手に知らせない（投げた瞬間にカットイン）
+{
+  const g = withChars('guard', 'guard');
+  until(g, () => g.phase === 'aim');
+  const bat = g.batter.slot;
+  g.events.length = 0;
+  g.useBatSkill(bat);
+  const early = g.events.some((e) => e.k === 'skill');
+  const pitTeam = 1 - g.half;
+  const hiddenForPitcher = g.shownBatLeft(bat, pitTeam) === BB.skillUses;
+  const shownForBatter = g.shownBatLeft(bat, g.half) === BB.skillUses - 1;
+  g.step(new Map([[g.pitcher.slot, { mx: 0, my: 0, buttons: BTN_A }]]));
+  const atThrow = g.events.some((e) => e.k === 'skill' && e.bat);
+  check('打者の固有技：使った瞬間には知らせない（カットインも出ない）', !early);
+  check('打者の固有技：投げるまで、相手チームには残り回数が減って見えない（打者側には減って見える）', hiddenForPitcher && shownForBatter);
+  check('打者の固有技：投げた瞬間に知らせて、カットインのぶん投球モーションを待つ', atThrow && g.windup === BB.windup + BB.cutinT, `windup ${g.windup}`);
+}
+
 void N;
 
 process.exit(fail ? 1 : 0);

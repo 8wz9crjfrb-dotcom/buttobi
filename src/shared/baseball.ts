@@ -448,6 +448,12 @@ export class Baseball {
     }
   }
 
+  /** 画面に出す、打者の固有技の残り回数。打者の固有技は投げるまで相手に知らせないので、相手チームから見たときは使う前の回数 */
+  shownBatLeft(slot: number, viewerTeam: number): number {
+    const n = this.skillsLeft(slot, 'bat');
+    const hidden = this.batter.slot === slot && !!this.batSkill && this.batSkill !== 'steal' && (this.phase === 'ready' || this.phase === 'aim') && viewerTeam !== this.half;
+    return n + (hidden ? 1 : 0);
+  }
   /** 固有技の残り回数 */
   skillsLeft(slot: number, kind: 'pitch' | 'bat'): number {
     return (kind === 'pitch' ? this.skillLeft : this.batSkillLeft).get(slot) ?? 0;
@@ -489,10 +495,10 @@ export class Baseball {
     const bs = bbRep(this.batter.charId).bs;
     this.spendSkill(slot, 'bat');
     this.batSkill = bs;
-    this.events.push({ k: 'skill', slot, bat: true, name: BAT_SKILLS[bs].name, desc: BAT_SKILLS[bs].desc });
-    // カットインの間は、ピッチャーは投げられない
-    this.holdT = BB.cutinT;
     if (bs === 'steal') {
+      // 盗塁は使った瞬間に走者が進むので、その場で見せる（カットインの間は、ピッチャーは投げられない）
+      this.events.push({ k: 'skill', slot, bat: true, name: BAT_SKILLS[bs].name, desc: BAT_SKILLS[bs].desc });
+      this.holdT = BB.cutinT;
       // 走者が全員1つ進む（3塁の人はかえって1点）
       const b = this.bases;
       let runs = 0;
@@ -829,7 +835,13 @@ export class Baseball {
       this.events.push({ k: 'skill', slot: pit.slot, bat: false, name: PITCH_SKILLS[ps].name, desc: PITCH_SKILLS[ps].desc });
     }
     // カットインを見せる（ハッキングで消されても、使ったことは見せる）
-    const cutin = !!ps;
+    let cutin = ps ? 1 : 0;
+    // 打者の固有技（盗塁のほか）は、ピッチャーが投げるまで相手に知らせない。投げた瞬間（狙いと球種が決まったあと）に見せる
+    const bt = this.batSkill;
+    if (bt && bt !== 'steal') {
+      this.events.push({ k: 'skill', slot: this.batter.slot, bat: true, name: BAT_SKILLS[bt].name, desc: BAT_SKILLS[bt].desc });
+      cutin++;
+    }
     this.choiceSkill = false;
     const hacked = this.batSkill === 'hack';
     if (hacked) ps = null;
@@ -912,7 +924,7 @@ export class Baseball {
     this.play = null;
     this.phase = 'pitch';
     // 固有球：カットインを見せてから投球モーションに入る
-    this.windup = BB.windup + (cutin ? BB.cutinT : 0);
+    this.windup = BB.windup + cutin * BB.cutinT;
     this.events.push({ k: 'windup' });
   }
 

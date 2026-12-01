@@ -730,7 +730,15 @@ export class BaseballScreen {
 
   /** 固有技のカットイン（約1.1秒。そのあいだ試合は待つ） */
   private cutinTimer = 0;
+  private cutinQueue: [number, boolean, string, string][] = [];
+  private cutinBusy = false;
   private showCutin(slot: number, bat: boolean, name: string, desc: string): void {
+    // 投手と打者の固有技が同時のときは、順番に見せる（試合もそのぶん待つ）
+    if (this.cutinBusy) {
+      this.cutinQueue.push([slot, bat, name, desc]);
+      return;
+    }
+    this.cutinBusy = true;
     const g = this.game;
     const p = g.setup.players.find((x) => x.slot === slot);
     if (!p) return;
@@ -746,7 +754,12 @@ export class BaseballScreen {
     void el.offsetWidth;
     el.classList.add('show');
     window.clearTimeout(this.cutinTimer);
-    this.cutinTimer = window.setTimeout(() => el.classList.remove('show'), (BB.cutinT / 60) * 1000);
+    this.cutinTimer = window.setTimeout(() => {
+      el.classList.remove('show');
+      this.cutinBusy = false;
+      const next = this.cutinQueue.shift();
+      if (next) this.showCutin(...next);
+    }, (BB.cutinT / 60) * 1000);
   }
   /** カットイン用の顔の絵（キャラとチームごとに1回だけ作る。小さな別の描画で作って、画像にしておく） */
   private portraits = new Map<string, string>();
@@ -1595,7 +1608,11 @@ export class BaseballScreen {
       el.classList.toggle('on', g.bases[i]);
     });
     // 固有技の残り回数（お互いに見える）
-    const sk = (slot: number, kind: 'pitch' | 'bat') => `<span class="bb-dots">${Array.from({ length: BB.skillUses }, (_, i) => `<i class="${i < g.skillsLeft(slot, kind) ? 'on' : ''}"></i>`).join('')}</span>`;
+    // 打者の固有技は、投げるまで相手チームには減って見えない
+    const sk = (slot: number, kind: 'pitch' | 'bat') => {
+      const left = kind === 'bat' ? g.shownBatLeft(slot, this.myTeam) : g.skillsLeft(slot, kind);
+      return `<span class="bb-dots">${Array.from({ length: BB.skillUses }, (_, i) => `<i class="${i < left ? 'on' : ''}"></i>`).join('')}</span>`;
+    };
     this.ui.querySelector<HTMLElement>('.bb-matchup')!.innerHTML = g.finished
       ? ''
       : `<span>投 ${esc(g.pitcher.name)}（${esc(getCharacter(g.pitcher.charId).name)}）固有球${sk(g.pitcher.slot, 'pitch')}</span><span>打 ${esc(g.batter.name)}（${esc(getCharacter(g.batter.charId).name)}）固有${sk(g.batter.slot, 'bat')}</span>`;
