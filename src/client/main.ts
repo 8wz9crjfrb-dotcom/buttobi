@@ -648,8 +648,10 @@ function showBaseballResult(g: Baseball, mySlot: number, online = false): void {
     if (w >= 0 && w === myTeam) {
       st.wins++;
       coins = recordBaseballWin(wallet);
-      saveWallet(wallet);
     }
+    // 野球の称号
+    for (const t of checkTitles(progress, wallet)) toast(`称号「${t.name}」を手に入れた！ +${t.coins}`, 3500);
+    saveWallet(wallet);
     saveProgress(progress);
   }
   // チームの名前：1人ならその人の名前、2人以上なら「あなたのチーム」「相手チーム」

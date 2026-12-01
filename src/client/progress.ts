@@ -222,6 +222,27 @@ export const TITLES: TitleDef[] = [
       check: (p: Progress) => (p.modeWins?.[mode] ?? 0) >= wins,
     })),
   ),
+  // 野球（試合・勝ち・ホームラン・安打・奪三振）
+  ...(
+    [
+      ['games1', 'プレイボール', '野球を1試合する', 50, (b) => b.games >= 1],
+      ['win1', '初勝利のウイニングボール', '野球で1回勝つ', 50, (b) => b.wins >= 1],
+      ['win10', 'エースの風格', '野球で10勝', 150, (b) => b.wins >= 10],
+      ['win30', '常勝チーム', '野球で30勝', 300, (b) => b.wins >= 30],
+      ['hr1', '初アーチ', 'ホームランを1本打つ', 50, (b) => b.hr >= 1],
+      ['hr10', 'スラッガー', '通算ホームラン10本', 150, (b) => b.hr >= 10],
+      ['hr30', 'ホームラン王', '通算ホームラン30本', 300, (b) => b.hr >= 30],
+      ['hit50', 'ヒットメーカー', '通算50安打', 150, (b) => b.hits >= 50],
+      ['k30', '奪三振ショー', '通算30奪三振', 150, (b) => b.ks >= 30],
+      ['k100', 'ドクターK', '通算100奪三振', 300, (b) => b.ks >= 100],
+    ] as [string, string, string, number, (b: NonNullable<Progress['bb']>) => boolean][]
+  ).map(([id, name, cond, coins, ok]) => ({
+    id: `mode-bb-${id}`,
+    name,
+    cond,
+    coins,
+    check: (p: Progress) => !!p.bb && ok(p.bb),
+  })),
   ...CHARACTERS.flatMap((c) =>
     (
       [

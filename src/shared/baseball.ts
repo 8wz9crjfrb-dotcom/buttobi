@@ -111,11 +111,11 @@ export const PITCH_SKILLS: Record<PitchSkill, { name: string; desc: string }> = 
   bug: { name: 'バグ球', desc: '途中で一瞬消え、球の来る所の予告もずれる' },
   swap: { name: 'すり替え', desc: 'ストレートに見せて、手元で大きく落ちる' },
   buzz: { name: 'バズ球', desc: '途中から急に加速する' },
-  full: { name: '全開', desc: 'とても速いストレート。ただしどこへ行くか分からない' },
+  full: { name: '全開', desc: 'とても速いストレート。ただし少し荒れる' },
   gacha: { name: 'ガチャ球', desc: '投げるまで分からない。当たりは大きく曲がり、はずれは遅い棒球' },
   express: { name: '速達便', desc: '速いストレート。球の来る所の予告がぎりぎりまで出ない' },
   learn: { name: '学習球', desc: 'この試合で相手が空振りしたコースへ向かう（ぶれない）' },
-  heavy: { name: '重い球', desc: '当てられても打球が飛ばない' },
+  heavy: { name: '重い球', desc: '当てられても打球が飛びにくい' },
   shake: { name: 'シェイク', desc: '左右にゆらゆら揺れながら来る' },
   chase: { name: '追いかけ球', desc: 'バットから逃げるように曲がる' },
 };
@@ -125,10 +125,10 @@ export const BAT_SKILLS: Record<BatSkill, { name: string; desc: string }> = {
   steal: { name: '盗塁', desc: '塁にいる走者が全員1つ進む（走者がいるときだけ）' },
   god: { name: '神回', desc: 'バットの芯が2倍の大きさ' },
   tension: { name: 'ハイテンション', desc: '振るタイミングの幅が2倍' },
-  gacha: { name: 'ガチャ打法', desc: '当たると、3回に1回は大当たり（打球1.6倍）、ほかは少し弱い' },
+  gacha: { name: 'ガチャ打法', desc: '当たると、3回に1回は大当たり（打球1.6倍）' },
   dash: { name: '快足', desc: 'ゴロがヒットになりやすい' },
   predict: { name: '予測', desc: '球の来る所が投げる前から分かる' },
-  fullswing: { name: 'フルスイング', desc: '打球が1.4倍速い' },
+  fullswing: { name: 'フルスイング', desc: '打球が1.2倍近く速い' },
   adlib: { name: 'アドリブ', desc: 'バットが球の方へ少し寄る' },
   cling: { name: '粘着', desc: '少し外れた空振りもファウルにする' },
 };
@@ -703,8 +703,8 @@ export class Baseball {
           dx /= len;
           dy /= len;
           const n = this.pitchF - this.breakT;
-          this.acc.x += (2 * 0.34 * dx) / (n * n);
-          this.acc.y += (2 * 0.34 * dy) / (n * n);
+          this.acc.x += (2 * 0.19 * dx) / (n * n);
+          this.acc.y += (2 * 0.19 * dy) / (n * n);
         }
         if (this.swingAt < 0 && (this.pressed(bat.slot, bi, BTN_A) || this.swingReq === bat.slot)) {
           this.swingReq = -1;
@@ -774,7 +774,7 @@ export class Baseball {
     this.gachaWin = false;
     let gachaBad = false;
     if (ps === 'gacha') {
-      this.gachaWin = this.rng.next() < 0.5;
+      this.gachaWin = this.rng.next() < 0.75;
       gachaBad = !this.gachaWin;
       type = this.gachaWin ? rep.pitches[1 + Math.floor(this.rng.next() * (rep.pitches.length - 1))] : 'straight';
     }
@@ -782,13 +782,13 @@ export class Baseball {
     this.pitchType = type;
     const spec = PITCH_SPECS[type];
     this.pitchSide = Math.sign(spec.x) * (bbHand(pit.charId).thr === 'L' ? -1 : 1);
-    const speed = this.speedOf(pit.charId, type) * (ps === 'full' || ps === 'express' ? 1.12 : gachaBad ? 0.8 : ps === 'buzz' ? 0.95 : 1);
+    const speed = this.speedOf(pit.charId, type) * (ps === 'full' || ps === 'express' ? 1.12 : gachaBad ? 0.9 : ps === 'buzz' ? 0.95 : 1);
     const F = Math.round(BB.releaseZ / speed);
     this.pitchSpeed = speed;
     // 変化球：狙い（投げ出す向き）に向かってまっすぐ飛び、途中から球種ごとの向きへ曲がる（ホームベースで shift だけずれる）
     let shift = this.shiftOf(pit.charId, type);
     let start = BB.breakStart;
-    if (this.gachaWin) shift = { x: shift.x * 2, y: shift.y * 2 };
+    if (this.gachaWin) shift = { x: shift.x * 1.5, y: shift.y * 1.5 };
     if (ps === 'swap') {
       shift = { x: 0, y: pitchShift('fork', s.brk).y * 1.4 };
       start = 0.62;
@@ -796,7 +796,7 @@ export class Baseball {
     if (hacked) shift = { x: 0, y: 0 };
     // 狙いから、コントロールのぶんだけぶれる
     let wild = Math.max(0.02, BB.wild - (s.control - 3) * BB.perControl);
-    if (ps === 'full') wild *= 2.5;
+    if (ps === 'full') wild *= 1.6;
     if (ps === 'lockon' || ps === 'learn' || gachaBad) wild = 0;
     const ang = this.rng.next() * Math.PI * 2;
     const r = wild * Math.sqrt(this.rng.next());
@@ -894,9 +894,9 @@ export class Baseball {
     const out = zoneOut(p);
     const q = Math.pow(1 - core, 0.6) * (1 - Math.pow(Math.abs(diff) / win, 2)) * clamp(1 - out * BB.ballWeak, 0.2, 1);
     let mul = 1;
-    if (this.pitchSkill === 'heavy') mul *= 0.5;
-    if (bs === 'fullswing') mul *= 1.4;
-    if (bs === 'gacha') mul *= this.rng.next() < 1 / 3 ? 1.6 : 0.85;
+    if (this.pitchSkill === 'heavy') mul *= 0.82;
+    if (bs === 'fullswing') mul *= 1.18;
+    if (bs === 'gacha') mul *= this.rng.next() < 1 / 3 ? 1.6 : 1;
     const speed = (BB.exitBase + BB.exitRange * q) * (1 + (s.power - 3) * BB.perPower) * mul;
     // バットが球より上 = 球の上をたたく（ゴロ）、下 = 下をすくう（フライ）
     const dy = ey * 0.75;
@@ -1414,7 +1414,7 @@ export function ballPath(h: HitInit, frames = 600): { p: number[]; land: number;
 export function computePlay(id: number, h0: HitInit, bases: boolean[], runners: number[], batterSlot: number, dash: boolean, outs = 0, runK: (slot: number) => number = () => 1): BBPlay {
   const play = computePlayInner(id, h0, bases, runners, batterSlot, dash, outs, runK);
   // 走る人ごとの速さ（m/秒）。画面で走る姿もこの速さで動かす
-  for (const r of play.runners) r.v = BB.runV * (dash ? 1.25 : 1) * runK(r.slot);
+  for (const r of play.runners) r.v = BB.runV * (dash ? 1.15 : 1) * runK(r.slot);
   return play;
 }
 function computePlayInner(id: number, h0: HitInit, bases: boolean[], runners: number[], batterSlot: number, dash: boolean, outs: number, runK: (slot: number) => number): BBPlay {
@@ -1427,7 +1427,7 @@ function computePlayInner(id: number, h0: HitInit, bases: boolean[], runners: nu
   const play: BBPlay = { id, h0, kind: 'homer', f: -1, tf: 0, fx: 0, fz: 0, throwTo: -1, throwAt: 0, throwArrive: 0, bases: 0, end: 0, result: 'single', runners: [] };
   const foul = Math.abs(h0.spray) > BB.foulDeg || h0.vz <= 0;
   // 走る速さは人ごと（走力）。from = -1 は打った人、0〜2 はその塁にいた人
-  const vOf = (from: number) => BB.runV * (dash ? 1.25 : 1) * runK(from < 0 ? batterSlot : (runners[from] ?? -1));
+  const vOf = (from: number) => BB.runV * (dash ? 1.15 : 1) * runK(from < 0 ? batterSlot : (runners[from] ?? -1));
   const tRun = (k: number) => BB.runStart + (60 * BB.basePath * k) / vOf(-1);
   // 塁にいる人が n 塁進むとき（ヒットでは2塁の人がかえり、ツーベースでは1塁の人もかえる）
   const moveRunners = (k: number) => {
