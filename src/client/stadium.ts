@@ -19,8 +19,17 @@ export interface StadiumBoard {
   balls: number;
   strikes: number;
   outs: number;
-  /** 大きく出す文字（「HOME RUN!!」など）。なければ通常の表示 */
+  /** 大きく出す文字（「SCORE!」など）。なければ通常の表示 */
   big?: string;
+  /**
+   * 大きく出すときの見せ方。なし = 虹色の背景に文字
+   * burst = 紺の背景に金色の光と紙吹雪、金色の文字（big）と下の帯（sub、帯の色は ribbon）。ホームラン・サヨナラ
+   * hero = 決めた人の紹介（喜んだ顔・決まり方・名前・キャラ名。背景は勝ったチームの色）
+   */
+  bigStyle?: 'burst' | 'hero';
+  sub?: string;
+  ribbon?: string;
+  hero?: { face: string; label: string; name: string; char: string; color: string };
   /** チームの色（ビジョンの名前の横） */
   colors: [string, string];
 }
@@ -542,14 +551,158 @@ export class Stadium {
     screen.position.set(0, 26, z - 1.05);
     screen.rotation.y = Math.PI;
   }
+  private boardImgs = new Map<string, HTMLImageElement>();
+  /** ビジョンに描く画像（読みこみ中なら null。読みこめたら done を呼ぶ） */
+  private boardImg(url: string, done: () => void): HTMLImageElement | null {
+    let img = this.boardImgs.get(url);
+    if (!img) {
+      img = new Image();
+      img.onload = done;
+      img.src = url;
+      this.boardImgs.set(url, img);
+    }
+    return img.complete && img.naturalWidth > 0 ? img : null;
+  }
+  /** ビジョン：金の放射（紺の背景・放射状の光・紙吹雪・金色の大きな文字・下の帯） */
+  private drawBurst(g: CanvasRenderingContext2D, text: string, sub: string, ribbon: string): void {
+    const W = 1024;
+    const H = 420;
+    g.fillStyle = '#0d1430';
+    g.fillRect(0, 0, W, H);
+    g.save();
+    g.translate(W / 2, H / 2);
+    for (let i = 0; i < 24; i++) {
+      g.rotate(Math.PI / 12);
+      g.fillStyle = i % 2 ? 'rgba(255,200,60,0.22)' : 'rgba(255,230,140,0.08)';
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.lineTo(900, -120);
+      g.lineTo(900, 120);
+      g.fill();
+    }
+    g.restore();
+    const rg = g.createRadialGradient(W / 2, H / 2, 20, W / 2, H / 2, 420);
+    rg.addColorStop(0, 'rgba(255,240,180,0.55)');
+    rg.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = rg;
+    g.fillRect(0, 0, W, H);
+    const conf = ['#ff5a8a', '#5ad8ff', '#ffd23f', '#8aff5a', '#ffffff'];
+    for (let i = 0; i < 70; i++) {
+      g.fillStyle = conf[i % 5];
+      g.save();
+      g.translate((i * 137) % W, (i * 89) % H);
+      g.rotate(i);
+      g.fillRect(-7, -3, 14, 6);
+      g.restore();
+    }
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    // 文字が長いときは小さくして、はみ出さないようにする
+    let size = 190;
+    g.font = `900 ${size}px sans-serif`;
+    while (size > 90 && g.measureText(text).width > 900) {
+      size -= 10;
+      g.font = `900 ${size}px sans-serif`;
+    }
+    const y = sub ? 185 : 215;
+    const gg = g.createLinearGradient(0, y - size / 2, 0, y + size / 2);
+    gg.addColorStop(0, '#fff7c2');
+    gg.addColorStop(0.5, '#ffd23f');
+    gg.addColorStop(1, '#e08a00');
+    g.lineJoin = 'round';
+    g.lineWidth = 26;
+    g.strokeStyle = '#3a1d00';
+    g.strokeText(text, W / 2, y);
+    g.fillStyle = gg;
+    g.fillText(text, W / 2, y);
+    if (sub) {
+      g.font = '900 46px sans-serif';
+      const w = Math.min(940, Math.max(500, g.measureText(sub).width + 90));
+      g.fillStyle = ribbon;
+      g.fillRect(W / 2 - w / 2, 312, w, 70);
+      g.fillStyle = '#ffffff';
+      g.fillText(sub, W / 2, 349, w - 40);
+    }
+  }
+  /** ビジョン：決めた人の紹介（喜んだ顔・決まり方・名前・キャラ名） */
+  private drawHero(g: CanvasRenderingContext2D, h: NonNullable<StadiumBoard['hero']>, img: HTMLImageElement | null): void {
+    const W = 1024;
+    const H = 420;
+    g.fillStyle = h.color;
+    g.fillRect(0, 0, W, H);
+    // 右側を少し暗くして、斜めに分ける・縦じま
+    g.fillStyle = 'rgba(0,0,0,0.22)';
+    g.beginPath();
+    g.moveTo(420, 0);
+    g.lineTo(W, 0);
+    g.lineTo(W, H);
+    g.lineTo(300, H);
+    g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.06)';
+    for (let i = 0; i < 14; i++) g.fillRect(300 + i * 60, 0, 18, H);
+    // 顔（金の丸い枠）
+    g.save();
+    g.beginPath();
+    g.arc(200, 210, 160, 0, Math.PI * 2);
+    g.fillStyle = '#ffd23f';
+    g.fill();
+    g.beginPath();
+    g.arc(200, 210, 148, 0, Math.PI * 2);
+    g.clip();
+    g.fillStyle = '#e9eef8';
+    g.fillRect(40, 50, 320, 320);
+    if (img) g.drawImage(img, 52, 62, 296, 296);
+    g.restore();
+    g.textAlign = 'left';
+    g.textBaseline = 'middle';
+    // 決まり方（金の帯）
+    g.font = '900 44px sans-serif';
+    const lw = Math.min(600, g.measureText(h.label).width + 40);
+    g.fillStyle = '#ffd23f';
+    g.fillRect(400, 70, lw, 66);
+    g.fillStyle = '#1a1a2e';
+    g.fillText(h.label, 420, 104, lw - 40);
+    // 名前とキャラ名
+    let size = 120;
+    g.font = `900 ${size}px sans-serif`;
+    while (size > 60 && g.measureText(h.name).width > 590) {
+      size -= 8;
+      g.font = `900 ${size}px sans-serif`;
+    }
+    g.lineJoin = 'round';
+    g.lineWidth = 14;
+    g.strokeStyle = 'rgba(0,0,0,0.55)';
+    g.strokeText(h.name, 400, 225);
+    g.fillStyle = '#ffffff';
+    g.fillText(h.name, 400, 225);
+    g.font = 'bold 40px sans-serif';
+    g.fillStyle = 'rgba(255,255,255,0.8)';
+    g.fillText(h.char, 404, 320, 590);
+  }
   /** 大型ビジョンの表示を変える（変わったときだけ描き直す） */
   setBoard(b: StadiumBoard): void {
-    const key = JSON.stringify(b);
+    // 顔の画像（長い文字列）は比べずに、長さだけで見分ける
+    const key = JSON.stringify(b, (k, v) => (k === 'face' && typeof v === 'string' ? v.length : v));
     if (key === this.boardKey || !this.boardCtx || !this.boardTex) return;
     this.boardKey = key;
     const g = this.boardCtx;
     g.fillStyle = '#0a0e18';
     g.fillRect(0, 0, 1024, 420);
+    if (b.big && b.bigStyle === 'burst') {
+      this.drawBurst(g, b.big, b.sub ?? '', b.ribbon ?? '#c8102e');
+      this.boardTex.needsUpdate = true;
+      return;
+    }
+    if (b.hero && b.bigStyle === 'hero') {
+      // 顔の画像が読みこめていなければ、読みこめたときに描き直す
+      const img = this.boardImg(b.hero.face, () => {
+        this.boardKey = '';
+        this.setBoard(b);
+      });
+      this.drawHero(g, b.hero, img);
+      this.boardTex.needsUpdate = true;
+      return;
+    }
     if (b.big) {
       const grd = g.createLinearGradient(0, 0, 1024, 420);
       grd.addColorStop(0, '#ff3c6e');

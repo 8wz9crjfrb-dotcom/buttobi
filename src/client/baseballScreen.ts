@@ -8,7 +8,7 @@ import { Baseball, bbLine, bbMvp, BASES, BAT_SKILLS, BB, FIELD_POS, bbHand, hand
 import { BTN_A, BTN_B } from '../shared/types';
 import type { InputState, ViewFighter } from '../shared/types';
 import { FighterModel, batGeometry, batStyle, type BBAnim } from './fighterModel';
-import { Stadium } from './stadium';
+import { Stadium, type StadiumBoard } from './stadium';
 
 /** 野球のスタジアム（種類はあとで増やす） */
 export const STADIUMS: { id: string; name: string; desc: string; thumb: string }[] = [
@@ -142,6 +142,16 @@ export class BaseballScreen {
   /** 大型ビジョンに「HOME RUN」を出しておく残り時間（秒） */
   private boardBigT = 0;
   private boardBig = '';
+  /** 大きく出すときの見せ方（ホームラン・サヨナラは金の放射）と、サヨナラのあとに出す決めた人の紹介（boardBigT がこれ以下になったら切り替える） */
+  private boardStyle: Pick<StadiumBoard, 'bigStyle' | 'sub' | 'ribbon'> = {};
+  private boardHero: { at: number; hero: NonNullable<StadiumBoard['hero']> } | null = null;
+  /** 大型ビジョンに大きく出す（style なし = 虹色の背景） */
+  private setBig(text: string, sec: number, style: Pick<StadiumBoard, 'bigStyle' | 'sub' | 'ribbon'> = {}): void {
+    this.boardBig = text;
+    this.boardBigT = sec;
+    this.boardStyle = style;
+    this.boardHero = null;
+  }
 
   constructor(setup: BBSetup, mySlot: number, hooks: BBHooks, uiRoot: HTMLElement, stadiumId = 'day') {
     this.game = new Baseball(setup);
@@ -555,8 +565,7 @@ export class BaseballScreen {
       this.message('プレイボール！<small>PLAY BALL</small>', 'playball', 2);
       this.hooks.sound('playball');
       this.stadium.cheer(0.6);
-      this.boardBig = 'PLAY BALL!';
-      this.boardBigT = 2.4;
+      this.setBig('PLAY BALL!', 2.4);
     }
     // 打席に入るとき：打者と投手の、この試合の成績を出す（2.8秒）
     if (g0.phase === 'ready' && !g0.finished && g0.pa !== this.introPa && !this.opening) {
@@ -644,8 +653,12 @@ export class BaseballScreen {
           window.setTimeout(() => this.fireworks(), 700);
           window.setTimeout(() => this.fireworks(), 1400);
           this.stadium.cheer(1);
-          this.boardBig = 'SAYONARA!!';
-          this.boardBigT = 5;
+          // 大型ビジョン：金の放射の「サヨナラ」のあと、決めた人の紹介（喜んだ顔・決まり方・名前）
+          const bt = this.game.batter;
+          const bc = this.teamColor(bt.team % 2);
+          const tc = '#' + TEAM_COLORS[bc].toString(16).padStart(6, '0');
+          this.setBig('サヨナラ', 7, { bigStyle: 'burst', sub: 'WALK-OFF WIN!', ribbon: tc });
+          this.boardHero = { at: 4.4, hero: { face: this.facePortrait(bt.charId, bc, 'win'), label: `サヨナラ${wname || '勝ち'}`, name: bt.name, char: getCharacter(bt.charId).name, color: tc } };
           const fl = this.ui.querySelector<HTMLElement>('.bb-flash')!;
           fl.classList.remove('show');
           void fl.offsetWidth;
@@ -661,8 +674,13 @@ export class BaseballScreen {
         // 観客が立ち上がって跳ねる・大型ビジョンに大きく出す
         if (e.r === 'homer' || e.runs > 0) {
           this.stadium.cheer(e.r === 'homer' ? 1 : 0.7);
-          this.boardBig = e.r === 'homer' ? 'HOME RUN!!' : e.runs > 1 ? `${e.runs}点！` : 'SCORE!';
-          this.boardBigT = e.r === 'homer' ? 4 : 2.6;
+          if (e.r === 'homer') {
+            // ホームラン：金の放射。下の帯に打った人と、何点のホームランか（帯はチームの色）
+            const bt = this.game.batter;
+            const tc = '#' + TEAM_COLORS[this.teamColor(bt.team % 2)].toString(16).padStart(6, '0');
+            const kind = e.runs >= 4 ? '満塁ホームラン' : e.runs >= 2 ? `${e.runs}ランホームラン` : 'ソロホームラン';
+            this.setBig('ホームラン', 4, { bigStyle: 'burst', sub: `${bt.name}　${kind}`, ribbon: tc });
+          } else this.setBig(e.runs > 1 ? `${e.runs}点！` : 'SCORE!', 2.6);
         } else if (hit) this.stadium.cheer(0.35);
         break;
       }
@@ -679,8 +697,7 @@ export class BaseballScreen {
           this.message(`延長${g.inning}回${g.half === 0 ? '表' : '裏'}<small>${g.half === 0 && g.inning === g.setup.innings + 1 ? '同点のため延長戦！' : 'EXTRA INNING'}</small>`, 'change extra', 2);
           if (g.half === 0) {
             this.stadium.cheer(0.6);
-            this.boardBig = 'EXTRA INNING';
-            this.boardBigT = 2.6;
+            this.setBig('EXTRA INNING', 2.6);
           }
         } else say(`${g.inning}回${g.half === 0 ? '表' : '裏'}`, 'change');
         break;
@@ -1755,6 +1772,7 @@ export class BaseballScreen {
       strikes: g.strikes,
       outs: g.outs,
       big: this.boardBigT > 0 ? this.boardBig : g.finished ? (this.time % 4 < 2 || !this.mvpText() ? 'GAME SET' : this.mvpText()) : undefined,
+      ...(this.boardBigT > 0 ? (this.boardHero && this.boardBigT <= this.boardHero.at ? { bigStyle: 'hero' as const, hero: this.boardHero.hero } : this.boardStyle) : {}),
       colors: [col(0), col(1)],
     });
   }
