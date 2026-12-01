@@ -6667,38 +6667,56 @@ table.rec td:first-child {
   opacity: 1;
   transform: none;
 }
-.bb-intro .row {
-  display: grid;
-  grid-template-columns: auto auto 1fr;
-  align-items: baseline;
-  column-gap: 6px;
-  padding: 4px 12px 5px 8px;
-  border-radius: 10px;
-  background: rgba(10, 12, 30, 0.84);
-  border-left: 5px solid var(--tc);
+.bb-intro .card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 264px;
+  height: 62px;
+  padding-right: 10px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: linear-gradient(90deg, var(--tc), rgba(21, 26, 46, 0.93) 55%);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
   color: #fff;
-  white-space: nowrap;
-  max-width: 250px;
+}
+.bb-intro .face {
+  flex: none;
+  width: 62px;
+  height: 62px;
+  background: no-repeat center / cover;
+}
+.bb-intro .info {
+  min-width: 0;
 }
 .bb-intro .lab {
-  font-size: 11px;
+  display: block;
+  font-size: 10px;
   font-weight: 900;
   color: #ffd23f;
+  line-height: 1.2;
 }
 .bb-intro b {
+  display: block;
   font-size: 15px;
+  line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.bb-intro small {
-  font-size: 10px;
-  color: #b9c3d8;
+.bb-intro .chips {
+  display: flex;
+  gap: 4px;
+  margin-top: 2px;
+  flex-wrap: nowrap;
 }
-.bb-intro em {
-  grid-column: 1 / -1;
-  font-style: normal;
-  font-size: 12px;
+.bb-intro .chips span {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 11px;
   font-weight: 700;
+  white-space: nowrap;
 }
 .bb-msg small {
   display: block;
@@ -6763,55 +6781,67 @@ table.rec td:first-child {
 .bb-mine {
   text-align: center;
 }
-.bb-mvp {
-  display: flex;
-  align-items: baseline;
-  justify-content: center;
+/* 野球の結果：1人1枚のカード（顔は真ん中）。MVP は金の枠と「MVP」の札 */
+.bb-cards {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 2), 1fr);
   gap: 8px;
-  flex-wrap: wrap;
-  margin: 8px 0 4px;
+  margin-top: 12px;
 }
-.bb-mvp span {
-  background: linear-gradient(90deg, #ffd23f, #ff9a3c);
-  color: #1a1a2e;
-  font-weight: 900;
-  padding: 1px 10px;
-  border-radius: 999px;
-}
-.bb-mvp b {
-  font-size: 18px;
-}
-.bb-mvp small {
-  color: var(--muted);
-}
-.bb-mvp em {
-  font-style: normal;
-  font-size: 12px;
-  width: 100%;
+.bb-pc {
+  position: relative;
+  background: #1d2340;
+  border-radius: 12px;
+  border-top: 4px solid var(--tc);
+  padding: 6px 6px 5px;
   text-align: center;
+  min-width: 0;
 }
-.bb-lines {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-  margin-top: 6px;
+.bb-pc .face {
+  width: 42px;
+  height: 42px;
+  margin: 0 auto 2px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  background: #2a3152 no-repeat center / cover;
 }
-.bb-lines th {
-  font-size: 11px;
-  color: var(--muted);
-  font-weight: 700;
-}
-.bb-lines td {
-  padding: 3px 6px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+.bb-pc b {
+  display: block;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
-.bb-lines td.nm {
-  border-left: 4px solid var(--tc);
-  font-weight: 800;
+.bb-pc small {
+  display: block;
+  font-size: 10px;
+  color: var(--muted);
 }
-.bb-lines tr.me td {
-  background: rgba(255, 210, 63, 0.1);
+.bb-pc .ln {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #cfd7ea;
+}
+.bb-pc.me {
+  background: #232a4d;
+}
+.bb-pc.mvp {
+  background: linear-gradient(rgba(255, 210, 63, 0.2), #1d2340);
+  box-shadow: 0 0 0 2px #ffd23f;
+}
+.bb-pc.mvp::before {
+  content: 'MVP';
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #ffd23f;
+  color: #1a1a2e;
+  font-weight: 900;
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 999px;
 }
 .bb-coins {
   text-align: center;

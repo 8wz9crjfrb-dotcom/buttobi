@@ -663,19 +663,20 @@ function showBaseballResult(g: Baseball, mySlot: number, online = false): void {
   });
   // MVP と、1人ずつのこの試合の成績（チーム戦でも分ける）
   const mvp = bbMvp(g);
-  const mvpP = g.setup.players.find((p) => p.slot === mvp);
-  const lineOf = (slot: number) => {
-    const l = bbLine(g.log, slot);
-    return { bat: `${l.ab}打数${l.h}安打${l.hr ? `・本塁打${l.hr}` : ''}${l.bb ? `・四死球${l.bb}` : ''}`, pit: l.bf ? `打者${l.bf}人・奪三振${l.k}・被安打${l.ha}` : '－' };
-  };
-  const mvpHtml = mvpP ? `<div class="bb-mvp"><span>MVP</span><b>${esc(mvpP.name)}</b><small>${esc(getCharacter(mvpP.charId).name)}</small><em>${lineOf(mvp).bat}${bbLine(g.log, mvp).bf ? `／${lineOf(mvp).pit}` : ''}</em></div>` : '';
-  const lineTable = `<table class="bb-lines"><tr><th></th><th>打つ</th><th>投げる</th></tr>${[0, 1]
+  // 1人1枚のカード（顔・名前・この試合の打撃と投球）。MVP は金の枠
+  const cards = [0, 1]
     .flatMap((t) => g.teamPlayers(t))
     .map((p) => {
-      const ln = lineOf(p.slot);
-      return `<tr class="${p.slot === mySlot ? 'me' : ''}"><td class="nm" style="--tc:${hex(TEAM_COLORS[(p.color ?? p.team) % 2])}">${p.slot === mvp ? '★' : ''}${esc(p.name)}</td><td>${ln.bat}</td><td>${ln.pit}</td></tr>`;
+      const l = bbLine(g.log, p.slot);
+      const col = (p.color ?? p.team) % 2;
+      const face = bbScreen?.facePortrait(p.charId, col) ?? '';
+      const bat = `${l.ab}打数${l.h}安打${l.hr ? `・本${l.hr}` : ''}${l.bb ? `・四死球${l.bb}` : ''}`;
+      const pit = l.bf ? `奪三振${l.k}・被安打${l.ha}` : '登板なし';
+      return `<div class="bb-pc ${p.slot === mvp ? 'mvp' : ''} ${p.slot === mySlot ? 'me' : ''}" style="--tc:${hex(TEAM_COLORS[col])}"><div class="face" style="background-image:url(${face})"></div><b>${esc(p.name)}</b><small>${esc(getCharacter(p.charId).name)}</small><div class="ln">${bat}<br>${pit}</div></div>`;
     })
-    .join('')}</table>`;
+    .join('');
+  const n = g.setup.players.length;
+  const cardGrid = `<div class="bb-cards" style="--cols:${Math.min(4, n <= 4 ? n : Math.ceil(n / 2))}">${cards}</div>`;
   void ab;
   const innings = g.lines[0].length;
   const head = Array.from({ length: innings }, (_, i) => `<th>${i + 1}</th>`).join('');
@@ -687,8 +688,7 @@ function showBaseballResult(g: Baseball, mySlot: number, online = false): void {
       <h3>${title}</h3>
       <div class="modal-body">
         <table class="bb-line"><tr><th></th>${head}<th>計</th></tr>${row(0)}${row(1)}</table>
-        ${mvpHtml}
-        ${lineTable}
+        ${cardGrid}
         ${coins > 0 ? `<p class="bb-coins">勝利 +${coins} コイン</p>` : me && w >= 0 && w === myTeam ? '<p class="bb-coins">今日の勝利コインは上限に達しています</p>' : ''}
       </div>
       ${

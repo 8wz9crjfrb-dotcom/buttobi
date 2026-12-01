@@ -751,8 +751,12 @@ export class BaseballScreen {
   /** カットイン用の顔の絵（キャラとチームごとに1回だけ作る。小さな別の描画で作って、画像にしておく） */
   private portraits = new Map<string, string>();
   private portraitR: THREE.WebGLRenderer | null = null;
-  private portrait(charId: string, team: number): string {
-    const key = `${charId}:${team}`;
+  /** 戦績のカード用の、顔が真ん中に来る正方形の絵 */
+  facePortrait(charId: string, team: number): string {
+    return this.portrait(charId, team, true);
+  }
+  private portrait(charId: string, team: number, face = false): string {
+    const key = `${charId}:${team}:${face ? 'f' : 'c'}`;
     const hit = this.portraits.get(key);
     if (hit) return hit;
     let url = '';
@@ -760,9 +764,11 @@ export class BaseballScreen {
       if (!this.portraitR) {
         this.portraitR = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
         this.portraitR.setPixelRatio(1);
-        this.portraitR.setSize(360, 300, false);
         this.portraitR.outputColorSpace = THREE.SRGBColorSpace;
       }
+      const W = face ? 256 : 360;
+      const H = face ? 256 : 300;
+      this.portraitR.setSize(W, H, false);
       const sc = new THREE.Scene();
       sc.add(new THREE.HemisphereLight(0xffffff, 0x556070, 1.7));
       const l = new THREE.DirectionalLight(0xffffff, 1.6);
@@ -770,7 +776,7 @@ export class BaseballScreen {
       sc.add(l);
       const m = uniformModel(charId, team);
       m.showMarker = false;
-      m.previewTurn = 0.3;
+      m.previewTurn = face ? 0 : 0.3;
       m.bb = { kind: 'stand', t: 0, lefty: false, gear: 'field' };
       const v: ViewFighter = {
         slot: 0, x: 0, y: 0, facing: 1, state: 'idle', stateTime: 0, move: null, moveFrame: 0,
@@ -780,9 +786,18 @@ export class BaseballScreen {
       m.root.position.set(0, 0, 0);
       sc.add(m.root);
       const s = getCharacter(charId).scale;
-      const cam = new THREE.PerspectiveCamera(30, 360 / 300, 0.1, 50);
-      cam.position.set(0.25 * s, 1.55 * s, 2.6 * s);
-      cam.lookAt(0, 1.4 * s, 0);
+      const cam = new THREE.PerspectiveCamera(30, W / H, 0.1, 50);
+      if (face) {
+        // 顔（頭の中心）を真ん中に、正面から
+        const hc = new THREE.Vector3();
+        m.head.updateWorldMatrix(true, false);
+        m.head.localToWorld(hc.set(0, 0.3, 0));
+        cam.position.set(hc.x, hc.y + 0.02 * s, hc.z + 1.7 * s);
+        cam.lookAt(hc.x, hc.y + 0.02 * s, hc.z);
+      } else {
+        cam.position.set(0.25 * s, 1.55 * s, 2.6 * s);
+        cam.lookAt(0, 1.4 * s, 0);
+      }
       this.portraitR.render(sc, cam);
       url = this.portraitR.domElement.toDataURL('image/png');
       sc.remove(m.root);
@@ -809,11 +824,15 @@ export class BaseballScreen {
     const pit = g.pitcher;
     const b = bbLine(g.log, bat.slot);
     const p = bbLine(g.log, pit.slot);
-    const batText = b.ab + b.bb === 0 ? 'この試合はじめての打席' : `この試合 ${b.ab}打数${b.h}安打${b.hr ? `・本塁打${b.hr}` : ''}${b.bb ? `・四死球${b.bb}` : ''}`;
-    const pitText = p.bf === 0 ? 'この試合はじめての登板' : `この試合 打者${p.bf}人・奪三振${p.k}・被安打${p.ha}`;
+    const chips = (list: string[]) => list.map((t) => `<span>${t}</span>`).join('');
+    const batChips = b.ab + b.bb === 0 ? ['この試合はじめての打席'] : [`${b.ab}打数${b.h}安打`, ...(b.hr ? [`本塁打${b.hr}`] : []), ...(b.bb ? [`四死球${b.bb}`] : [])];
+    const pitChips = p.bf === 0 ? ['この試合はじめての登板'] : [`打者${p.bf}`, `奪三振${p.k}`, `被安打${p.ha}`];
+    const card = (pl: typeof bat, lab: string, list: string[]) => {
+      const t = this.teamColor(pl.team % 2);
+      return `<div class="card" style="--tc:${col(pl.team % 2)}"><div class="face" style="background-image:url(${this.facePortrait(pl.charId, t)})"></div><div class="info"><span class="lab">${lab}</span><b>${esc(pl.name)}</b><div class="chips">${chips(list)}</div></div></div>`;
+    };
     const el = this.ui.querySelector<HTMLElement>('.bb-intro')!;
-    el.innerHTML = `<div class="row bat" style="--tc:${col(bat.team % 2)}"><span class="lab">打者</span><b>${esc(bat.name)}</b><small>${esc(getCharacter(bat.charId).name)}</small><em>${batText}</em></div>
-      <div class="row pit" style="--tc:${col(pit.team % 2)}"><span class="lab">投手</span><b>${esc(pit.name)}</b><small>${esc(getCharacter(pit.charId).name)}</small><em>${pitText}</em></div>`;
+    el.innerHTML = card(bat, '打者', batChips) + card(pit, '投手', pitChips);
     el.classList.remove('show');
     void el.offsetWidth;
     el.classList.add('show');
