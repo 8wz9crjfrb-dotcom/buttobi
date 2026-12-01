@@ -105,7 +105,12 @@ export class BaseballScreen {
   private camLook = new THREE.Vector3();
   private msgT = 0;
   private swingT = -1;
+  /** キャッチャー：最後の判定・判定からのフレーム・ミットを構えた所 */
+  private lastCall = '';
+  private callT = -1;
+  private catchAim: [number, number] = [0, 0.75];
   private prevPhase = '';
+  private tmpV = new THREE.Vector3();
   private cursorResets = 0;
   /** 打者の動き：振った・空振り（よろける）・見逃し */
   private batAnim: 'swing' | 'whiff' | 'take' = 'swing';
@@ -573,6 +578,8 @@ export class BaseballScreen {
         break;
       }
       case 'call':
+        this.lastCall = e.c;
+        this.callT = 0;
         // 空振りはよろける。振らなかったら見逃しの動き
         if (e.c === 'whiff') this.batAnim = 'whiff';
         else if ((e.c === 'strike' || e.c === 'ball') && this.swingT < 0) {
@@ -851,7 +858,8 @@ export class BaseballScreen {
     const lefty = bbHand(charId).thr === 'L';
     const g = this.game;
     const a = (kind: BBAnim['kind'], tt = this.time): { bb: BBAnim } => ({ bb: { kind, t: tt, lefty, gear: 'field' } });
-    if (!pl) return a(i === 1 ? 'catcher' : g.phase === 'pitch' ? 'ready' : 'stand');
+    if (!pl && i === 1) return { bb: this.catcherAnim(lefty) };
+    if (!pl) return a(g.phase === 'pitch' ? 'ready' : 'stand');
     // 投げる（捕った人の送球・ダブルプレーの転送）
     const throwWin = (at: number, to: number) => t >= at - 10 && t < at + 20 ? { bb: { kind: 'fthrow', t: t - (at - 10), lefty, gear: 'field' } as BBAnim, face: BASES[to] as [number, number] } : null;
     if (i === pl.f && pl.throwTo >= 0 && !pl.selfTag && t >= pl.tf) {
@@ -873,6 +881,26 @@ export class BaseballScreen {
     if (run) return a('run');
     if (i === 1 && t < 30) return a('catcher');
     return a(t < BB.fieldReact + 15 ? 'ready' : 'stand');
+  }
+
+  /** キャッチャー：球が来る所へミットを動かして、捕ったらミットがぐっと押される */
+  private catcherAnim(lefty: boolean): BBAnim {
+    const g = this.game;
+    const home: [number, number] = [0, 0.75];
+    if (g.phase === 'pitch' && g.windup <= 0) {
+      const info = g.pitchInfo();
+      this.catchAim = [info.x, info.y];
+      // 投げてすぐはまん中で待ち、球が近づくにつれて来る所へミットを寄せる
+      const prog = Math.max(0, Math.min(1, (g.pitchT / Math.max(1, g.pitchF) - 0.25) / 0.6));
+      const k = prog * prog * (3 - 2 * prog);
+      return { kind: 'catcher', t: -1, lefty, gear: 'field', aim: [home[0] + (info.x - home[0]) * k, home[1] + (info.y - home[1]) * k] };
+    }
+    if (g.phase === 'call' && this.caught()) return { kind: 'catcher', t: this.callT, lefty, gear: 'field', aim: this.catchAim };
+    return { kind: 'catcher', t: -1, lefty, gear: 'field', aim: home };
+  }
+  /** 今の球をキャッチャーが捕った（見逃し・空振り。ファウルは捕らない） */
+  private caught(): boolean {
+    return this.lastCall === 'strike' || this.lastCall === 'ball' || this.lastCall === 'whiff';
   }
 
   /** 走者が塁に着くフレーム */
@@ -1070,6 +1098,8 @@ export class BaseballScreen {
       if (m) m.model.root.visible = false;
     }
     if (this.swingT >= 0) this.swingT += dt * 60;
+    if (this.callT >= 0) this.callT += dt * 60;
+    if (g.phase === 'pitch') this.lastCall = '';
     if (this.pitchAnimT >= 0) this.pitchAnimT += dt * 60;
     if (g.finished) this.ceremony(pose);
     else {
@@ -1116,6 +1146,12 @@ export class BaseballScreen {
     this.ballShadow.visible = showBall && !g.ballHidden;
     this.ball.position.set(bp.x, Math.max(0.07, bp.y), bp.z);
     this.ballShadow.position.set(bp.x, 0.02, bp.z);
+    // 捕った球は、キャッチャーのミットの中
+    const catcher = this.extras.get('f1')?.model;
+    if (g.phase === 'call' && this.caught() && catcher?.root.visible && catcher.gloveWorld(this.tmpV)) {
+      this.ball.position.copy(this.tmpV);
+      this.ballShadow.position.set(this.tmpV.x, 0.02, this.tmpV.z);
+    }
     // 回転：ストレートは縦の強い逆回転、横に曲がる球は横回転、落ちる球はほとんど回らない（ゆらゆら）
     if (g.phase === 'pitch' && g.windup <= 0) {
       const step = dt * 60;

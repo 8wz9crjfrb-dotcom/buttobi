@@ -527,6 +527,15 @@ export class FighterModel {
   /** 野球：当たった瞬間のバット（芯 = 光る、芯を外した = 震える）。0〜1 で、だんだん消える */
   batFlash = 0;
   private headYaw = 0;
+  private legSpread = 0;
+  private legLen = 1;
+  /** グラブ（ミット）の中心の位置（世界の座標）。グラブがないときは false */
+  gloveWorld(out: THREE.Vector3): boolean {
+    if (!this.glove || !this.glove.visible) return false;
+    this.glove.updateWorldMatrix(true, false);
+    out.set(0, -0.06, 0.04).applyMatrix4(this.glove.matrixWorld);
+    return true;
+  }
   batShake = 0;
   /** 野球の道具（ユニフォームのときだけ）：打つ・走る間のヘルメット、守る間のグラブ。ヘルメットの間はキャラの帽子を隠す */
   private gearOpt: { num: number; team: number; thr: 'L' | 'R' } | null = null;
@@ -2688,7 +2697,7 @@ export class FighterModel {
       this.buddy.rotation.y = Math.sin(time * 1.5) * 0.4;
     }
     // 野球の動き
-    const bbk = this.bb ? bbKeys(this.bb.kind, this.bb.t, this.bb.lefty, this.bb.v ?? 0) : null;
+    const bbk = this.bb ? bbKeys(this.bb.kind, this.bb.t, this.bb.lefty, this.bb.v ?? 0, this.bb.aim) : null;
     if (bbk) Object.assign(target0, bbk.pose);
     // 野球の道具：打つ・走る間はヘルメット（帽子は隠す）、守る間はグラブ
     if (this.gearOpt) {
@@ -2713,6 +2722,13 @@ export class FighterModel {
     this.armR.rotation.set(p.armR, 0, p.armRz);
     this.legL.rotation.x = p.legL;
     this.legR.rotation.x = p.legR;
+    // 脚を左右に開く（キャッチャー）。左脚は +x、右脚は -x へ
+    this.legSpread += ((bbk?.legSpread ?? 0) - this.legSpread) * Math.min(1, dt * 12);
+    this.legL.rotation.z = this.legSpread;
+    this.legR.rotation.z = -this.legSpread;
+    // 脚を縮める（しゃがむ）。靴はつぶさないように、太さは少し太くする
+    this.legLen += ((bbk?.legLen ?? 1) - this.legLen) * Math.min(1, dt * 12);
+    for (const lg of [this.legL, this.legR]) lg.scale.set(1 + (1 - this.legLen) * 0.25, this.legLen, 1 + (1 - this.legLen) * 0.25);
     // 野球：打者は首を回して投手の方を見る
     this.headYaw += ((bbk?.headYaw ?? 0) - this.headYaw) * Math.min(1, dt * 14);
     this.head.rotation.set(p.headTilt, this.headYaw, 0);
@@ -3979,6 +3995,8 @@ export interface BBAnim {
   lefty: boolean;
   v?: number;
   gear?: 'bat' | 'run' | 'field';
+  /** キャッチャー：ミットを構える所（ホームベースの上の左右・高さ m。キャッチャーから見て +x が左手の側） */
+  aim?: [number, number];
 }
 
 /** 野球の動きのキーフレーム（右打ち・右投げで決めて、左は左右を逆にする） */
@@ -3996,6 +4014,10 @@ interface BBKey {
   headTilt?: number;
   /** 首を横に回す（打者が投手の方を見る。+ = 体の左） */
   headYaw?: number;
+  /** 脚を左右に開く（キャッチャーのしゃがみ） */
+  legSpread?: number;
+  /** 脚の長さ（1 = ふつう。ひざを曲げてしゃがんだように見せるため縮める） */
+  legLen?: number;
   /** バットの向き（体の向きで、前 = +z、左 = +x）。ないときはバットを持たない */
   bat?: [number, number, number];
 }
@@ -4069,7 +4091,29 @@ const BB_FTHROW: [number, BBKey][] = [
   [30, { armR: -0.2, armRz: 0.1, armL: -0.2, armLz: -0.1, legL: 0, legR: 0, spinY: 0, lean: 0.05 }],
 ];
 /** キャッチャー：しゃがんでミットを構える */
-const BB_CATCHER: BBKey = { armR: -0.5, armRz: -0.35, armL: -1.45, armLz: 0.3, legL: -0.75, legR: -0.75, spinY: 0, lean: 0.3, bob: -0.32, squash: 0.88, headTilt: -0.15 };
+/** キャッチャー：脚を大きく開いて腰を落とし、ミットを前に構える（投げない手は背中側にかくす） */
+const BB_CATCHER: BBKey = { armR: 0.35, armRz: -0.25, armL: -1.5, armLz: 0.25, legL: -0.4, legR: -0.4, legSpread: 0.42, legLen: 0.5, spinY: 0, lean: 0.2, bob: -0.33, squash: 0.95, headTilt: -0.2 };
+/** キャッチャーの構え：ミットを aim（左右・高さ）へ向ける。t = 捕ってからのフレーム（-1 = まだ） */
+function bbCatcher(aim: [number, number] | undefined, t: number, lefty: boolean): BBKey {
+  const k: BBKey = { ...BB_CATCHER };
+  if (aim) {
+    // 左右：ミットの手（右投げは左手）の側がプラス。左投げは左右が逆になるので、ここで向きをそろえる
+    const x = lefty ? -aim[0] : aim[0];
+    k.armLz = Math.max(-0.9, Math.min(1.1, 0.25 + x * 1.9));
+    // 高さ：しゃがんだ肩（約0.75m）より高ければ腕を上げ、低ければ下げる
+    k.armL = -1.5 - Math.max(-0.6, Math.min(0.8, (aim[1] - 0.75) * 1.6));
+    // 外の球へは体も少し寄せる
+    k.spinY = Math.max(-0.25, Math.min(0.25, -x * 0.35));
+  }
+  if (t >= 0) {
+    // 捕った瞬間：ミットがぐっと押されて、体も少し後ろへ（そのあと止める）
+    const pop = Math.exp(-t / 5) * Math.min(1, t / 2 + 0.3);
+    k.armL += 0.35 * pop;
+    k.lean -= 0.12 * pop;
+    k.headTilt = (k.headTilt ?? 0) + 0.12 * pop;
+  }
+  return k;
+}
 /** スライディング：後ろに倒れて足から滑り込む → 立ち上がる */
 const BB_SLIDE: [number, BBKey][] = [
   [0, { armR: 0.6, armRz: -0.15, armL: -0.6, armLz: 0.15, legL: -0.6, legR: 0.6, spinY: 0, lean: 0.35 }],
@@ -4087,7 +4131,7 @@ function bbLerp(keys: [number, BBKey][], t: number): BBKey {
   const out: BBKey = {
     armR: m(a.armR, b.armR), armRz: m(a.armRz, b.armRz), armL: m(a.armL, b.armL), armLz: m(a.armLz, b.armLz),
     legL: m(a.legL, b.legL), legR: m(a.legR, b.legR), spinY: m(a.spinY, b.spinY), lean: m(a.lean, b.lean),
-    bob: m(a.bob ?? 0, b.bob ?? 0), squash: m(a.squash ?? 1, b.squash ?? 1), headTilt: m(a.headTilt ?? 0, b.headTilt ?? 0), headYaw: m(a.headYaw ?? 0, b.headYaw ?? 0),
+    bob: m(a.bob ?? 0, b.bob ?? 0), squash: m(a.squash ?? 1, b.squash ?? 1), headTilt: m(a.headTilt ?? 0, b.headTilt ?? 0), headYaw: m(a.headYaw ?? 0, b.headYaw ?? 0), legSpread: m(a.legSpread ?? 0, b.legSpread ?? 0), legLen: m(a.legLen ?? 1, b.legLen ?? 1),
   };
   if (a.bat && b.bat) out.bat = [m(a.bat[0], b.bat[0]), m(a.bat[1], b.bat[1]), m(a.bat[2], b.bat[2])];
   else out.bat = k < 0.5 ? a.bat : b.bat;
@@ -4116,7 +4160,7 @@ function bbRun(t: number, kind: 'run' | 'trot' | 'sad'): BBKey {
   return k;
 }
 /** 野球の動きの姿勢と、バットの向き（バットを持たないときは null） */
-export function bbKeys(kind: BBKind, t: number, lefty: boolean, v = 0): { pose: Partial<Pose>; bat: THREE.Vector3 | null; headYaw: number } {
+export function bbKeys(kind: BBKind, t: number, lefty: boolean, v = 0, aim?: [number, number]): { pose: Partial<Pose>; bat: THREE.Vector3 | null; headYaw: number; legSpread: number; legLen: number } {
   let k: BBKey;
   switch (kind) {
     case 'stance': {
@@ -4168,7 +4212,7 @@ export function bbKeys(kind: BBKind, t: number, lefty: boolean, v = 0): { pose: 
     case 'catchFly': k = BB_CATCH_FLY; break;
     case 'catchLine': k = BB_CATCH_LINE; break;
     case 'fthrow': k = bbLerp(BB_FTHROW, t); break;
-    case 'catcher': k = BB_CATCHER; break;
+    case 'catcher': k = bbCatcher(aim, t, lefty); break;
     case 'slide': k = bbLerp(BB_SLIDE, t); break;
     case 'run':
     case 'trot':
@@ -4183,7 +4227,7 @@ export function bbKeys(kind: BBKind, t: number, lefty: boolean, v = 0): { pose: 
     ? { armR: k.armL, armRz: -k.armLz, armL: k.armR, armLz: -k.armRz, legR: k.legL, legL: k.legR, spinY: -k.spinY, lean: k.lean, spinZ: 0, squash, bob, headTilt }
     : { armR: k.armR, armRz: k.armRz, armL: k.armL, armLz: k.armLz, legL: k.legL, legR: k.legR, spinY: k.spinY, lean: k.lean, spinZ: 0, squash, bob, headTilt };
   const bat = k.bat ? new THREE.Vector3(lefty ? -k.bat[0] : k.bat[0], k.bat[1], k.bat[2]).normalize() : null;
-  return { pose, bat, headYaw: (lefty ? -1 : 1) * (k.headYaw ?? 0) };
+  return { pose, bat, headYaw: (lefty ? -1 : 1) * (k.headYaw ?? 0), legSpread: k.legSpread ?? 0, legLen: k.legLen ?? 1 };
 }
 
 /** キャラごとのバット：木の色・グリップのテープ・マークの色 */
