@@ -16,6 +16,8 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { FighterModel, fxTexture, type FaceKind, type FaceMouth } from './fighterModel';
 import { buildStageScene, makeSkyTexture, type BuiltStage } from './stageScene';
 import { PropRenderer } from './props';
+import { Stadium } from './stadium';
+import { BB, fenceDist } from '../shared/baseball';
 
 export type Quality = 'low' | 'high';
 
@@ -725,6 +727,45 @@ export class GameRenderer {
     sky.dispose();
     const url = c.toDataURL('image/jpeg', 0.85);
     this.thumbs.set(stage.id, url);
+    return url;
+  }
+
+  /** 野球のスタジアム選択用の小さな画像（実際の球場を描いて作る。一度作ったら使い回す） */
+  stadiumThumbnail(id: string): string {
+    const key = `bb-${id}`;
+    const cached = this.thumbs.get(key);
+    if (cached) return cached;
+    const night = id === 'night';
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(night ? 0x070c22 : 0x9fd4ff);
+    scene.fog = new THREE.Fog(night ? 0x0b1430 : 0xcfe8ff, 200, 520);
+    scene.add(new THREE.HemisphereLight(night ? 0xdfe8ff : 0xffffff, night ? 0x2a3a30 : 0x4a6040, night ? 1.15 : 1.6));
+    const sun = new THREE.DirectionalLight(0xffffff, night ? 2.0 : 1.8);
+    sun.position.set(night ? 0 : -30, night ? 70 : 60, night ? 10 : -20);
+    scene.add(sun);
+    const st = new Stadium(scene, (deg) => fenceDist(deg), BB.foulDeg, night);
+    // ホームベースの後ろ・高い所から、内野と外野スタンド・大型ビジョンまで
+    const cam = new THREE.PerspectiveCamera(52, 16 / 9, 0.5, 700);
+    cam.position.set(0, 26, -30);
+    cam.lookAt(0, 8, 60);
+    const W = 256;
+    const H = 144;
+    const pr = this.renderer.getPixelRatio();
+    const size = this.renderer.getSize(new THREE.Vector2());
+    this.renderer.setViewport(0, 0, W, H);
+    this.renderer.setScissor(0, 0, W, H);
+    this.renderer.setScissorTest(true);
+    this.renderer.render(scene, cam);
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const gl = this.renderer.domElement;
+    c.getContext('2d')!.drawImage(gl, 0, gl.height - H * pr, W * pr, H * pr, 0, 0, W, H);
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, size.x, size.y);
+    st.dispose();
+    const url = c.toDataURL('image/jpeg', 0.85);
+    this.thumbs.set(key, url);
     return url;
   }
 

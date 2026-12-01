@@ -752,11 +752,12 @@ export class BaseballScreen {
   private portraits = new Map<string, string>();
   private portraitR: THREE.WebGLRenderer | null = null;
   /** 戦績のカード用の、顔が真ん中に来る正方形の絵 */
-  facePortrait(charId: string, team: number): string {
-    return this.portrait(charId, team, true);
+  /** mood：win = 勝って喜ぶ顔、lose = 負けて悔しい顔（なし = ふつうの顔） */
+  facePortrait(charId: string, team: number, mood?: 'win' | 'lose'): string {
+    return this.portrait(charId, team, true, mood);
   }
-  private portrait(charId: string, team: number, face = false): string {
-    const key = `${charId}:${team}:${face ? 'f' : 'c'}`;
+  private portrait(charId: string, team: number, face = false, mood?: 'win' | 'lose'): string {
+    const key = `${charId}:${team}:${face ? 'f' : 'c'}:${mood ?? ''}`;
     const hit = this.portraits.get(key);
     if (hit) return hit;
     let url = '';
@@ -777,6 +778,7 @@ export class BaseballScreen {
       const m = uniformModel(charId, team);
       m.showMarker = false;
       m.previewTurn = face ? 0 : 0.3;
+      if (mood) m.forceFace = mood === 'win' ? ['happy', 'smile'] : ['hurt', 'line'];
       m.bb = { kind: 'stand', t: 0, lefty: false, gear: 'field' };
       const v: ViewFighter = {
         slot: 0, x: 0, y: 0, facing: 1, state: 'idle', stateTime: 0, move: null, moveFrame: 0,

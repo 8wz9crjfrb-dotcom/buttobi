@@ -669,7 +669,9 @@ function showBaseballResult(g: Baseball, mySlot: number, online = false): void {
     .map((p) => {
       const l = bbLine(g.log, p.slot);
       const col = (p.color ?? p.team) % 2;
-      const face = bbScreen?.facePortrait(p.charId, col) ?? '';
+      // 勝ったチームは喜ぶ顔、負けたチームは悔しい顔（引き分けはふつうの顔）
+      const mood = w < 0 ? undefined : p.team % 2 === w ? 'win' : 'lose';
+      const face = bbScreen?.facePortrait(p.charId, col, mood) ?? '';
       const bat = `${l.ab}打数${l.h}安打${l.hr ? `・本${l.hr}` : ''}${l.bb ? `・四死球${l.bb}` : ''}`;
       const pit = l.bf ? `奪三振${l.k}・被安打${l.ha}` : '登板なし';
       return `<div class="bb-pc ${p.slot === mvp ? 'mvp' : ''} ${p.slot === mySlot ? 'me' : ''}" style="--tc:${hex(TEAM_COLORS[col])}"><div class="face" style="background-image:url(${face})"></div><b>${esc(p.name)}</b><small>${esc(getCharacter(p.charId).name)}</small><div class="ln">${bat}<br>${pit}</div></div>`;
@@ -2008,7 +2010,11 @@ function stadiumCards(selected: string | undefined): string {
   const cur = STADIUMS.some((s) => s.id === selected) ? selected : STADIUMS[0].id;
   return `<div class="stages">${STADIUMS.map(
     (s) => `<div class="stage-card ${s.id === cur ? 'on' : ''}" data-stadium="${s.id}">
-      <div class="thumb" style="background:${s.thumb}"></div>
+      <div class="thumb" style="background:${s.thumb}">${(() => {
+        // 実際の球場を描いた画像（作り済みならすぐ出す）
+        const done = renderer.cachedThumbnail(`bb-${s.id}`);
+        return done ? `<img alt="" src="${done}"/>` : `<img alt="" data-stadium-thumb="${s.id}"/>`;
+      })()}</div>
       <div class="nm">${s.name}</div><div class="who">${s.desc}</div></div>`,
   ).join('')}</div>`;
 }
@@ -2022,11 +2028,11 @@ function bindStages(root: HTMLElement, onPick: (id: string) => void): void {
     }),
   );
   // 画像は1枚ずつ、画面が出たあとに作る（まとめて作ると一瞬止まるため）
-  const imgs = [...root.querySelectorAll<HTMLImageElement>('img[data-thumb]')];
+  const imgs = [...root.querySelectorAll<HTMLImageElement>('img[data-thumb], img[data-stadium-thumb]')];
   const next = () => {
     const img = imgs.shift();
     if (!img || !img.isConnected) return;
-    img.src = renderer.stageThumbnail(getStage(img.dataset.thumb!));
+    img.src = img.dataset.stadiumThumb ? renderer.stadiumThumbnail(img.dataset.stadiumThumb) : renderer.stageThumbnail(getStage(img.dataset.thumb!));
     requestAnimationFrame(next);
   };
   requestAnimationFrame(next);
