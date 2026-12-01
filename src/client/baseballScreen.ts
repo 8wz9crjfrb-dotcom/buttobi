@@ -745,7 +745,7 @@ export class BaseballScreen {
     const team = this.teamColor(p.team % 2);
     const el = this.ui.querySelector<HTMLElement>('.bb-cutin')!;
     el.style.setProperty('--tc', '#' + TEAM_COLORS[team].toString(16).padStart(6, '0'));
-    el.querySelector<HTMLElement>('.face')!.style.backgroundImage = `url(${this.portrait(p.charId, team)})`;
+    el.querySelector<HTMLElement>('.face')!.style.backgroundImage = `url(${this.portrait(p.charId, team, false, undefined, bat ? 'bat' : undefined)})`;
     el.querySelector('.lab')!.textContent = bat ? '固有技' : '固有球';
     el.querySelector('.nm')!.textContent = name;
     el.querySelector('.ds')!.textContent = desc;
@@ -766,11 +766,12 @@ export class BaseballScreen {
   private portraitR: THREE.WebGLRenderer | null = null;
   /** 戦績のカード用の、顔が真ん中に来る正方形の絵 */
   /** mood：win = 勝って喜ぶ顔、lose = 負けて悔しい顔（なし = ふつうの顔） */
-  facePortrait(charId: string, team: number, mood?: 'win' | 'lose'): string {
-    return this.portrait(charId, team, true, mood);
+  /** role：bat = 打者の姿（3B はバンドマン）、なし = 投手・守備の姿（3B は美容師） */
+  facePortrait(charId: string, team: number, mood?: 'win' | 'lose', role?: 'bat'): string {
+    return this.portrait(charId, team, true, mood, role);
   }
-  private portrait(charId: string, team: number, face = false, mood?: 'win' | 'lose'): string {
-    const key = `${charId}:${team}:${face ? 'f' : 'c'}:${mood ?? ''}`;
+  private portrait(charId: string, team: number, face = false, mood?: 'win' | 'lose', role?: 'bat'): string {
+    const key = `${charId}:${team}:${face ? 'f' : 'c'}:${mood ?? ''}:${role ?? ''}`;
     const hit = this.portraits.get(key);
     if (hit) return hit;
     let url = '';
@@ -792,7 +793,8 @@ export class BaseballScreen {
       m.showMarker = false;
       m.previewTurn = face ? 0 : 0.3;
       if (mood) m.forceFace = mood === 'win' ? ['happy', 'smile'] : ['hurt', 'line'];
-      m.bb = { kind: 'stand', t: 0, lefty: false, gear: 'field' };
+      // 3B は役目の姿で（打者はバンドマン、投手は美容師）。ヘルメットはかぶせない
+      m.bb = { kind: 'stand', t: 0, lefty: false, gear: 'field', job: role === 'bat' ? 1 : 0 };
       const v: ViewFighter = {
         slot: 0, x: 0, y: 0, facing: 1, state: 'idle', stateTime: 0, move: null, moveFrame: 0,
         damage: 0, stocks: 1, invuln: false, shield: 1, charge: 0, kos: 0, falls: 0, out: false, poison: false, fx: 0,
@@ -844,7 +846,7 @@ export class BaseballScreen {
     const pitChips = p.bf === 0 ? ['この試合はじめての登板'] : [`打者${p.bf}`, `奪三振${p.k}`, `被安打${p.ha}`];
     const card = (pl: typeof bat, lab: string, list: string[]) => {
       const t = this.teamColor(pl.team % 2);
-      return `<div class="card" style="--tc:${col(pl.team % 2)}"><div class="face" style="background-image:url(${this.facePortrait(pl.charId, t)})"></div><div class="info"><span class="lab">${lab}</span><b>${esc(pl.name)}</b><div class="chips">${chips(list)}</div></div></div>`;
+      return `<div class="card" style="--tc:${col(pl.team % 2)}"><div class="face" style="background-image:url(${this.facePortrait(pl.charId, t, undefined, lab === '打者' ? 'bat' : undefined)})"></div><div class="info"><span class="lab">${lab}</span><b>${esc(pl.name)}</b><div class="chips">${chips(list)}</div></div></div>`;
     };
     const el = this.ui.querySelector<HTMLElement>('.bb-intro')!;
     el.innerHTML = card(bat, '打者', batChips) + card(pit, '投手', pitChips);

@@ -2630,7 +2630,7 @@ export class FighterModel {
       if (this.gearOpt && this.bb) {
         const k = this.bb.kind;
         const gear = this.bb.gear ?? (k === 'run' || k === 'trot' || k === 'slide' ? 'run' : k === 'stance' || k === 'load' || k === 'swing' || k === 'whiff' || k === 'take' || k === 'sad' ? 'bat' : 'field');
-        this.previewJob = gear === 'bat' ? 1 : gear === 'run' ? 2 : 0;
+        this.previewJob = this.bb.job ?? (gear === 'bat' ? 1 : gear === 'run' ? 2 : 0);
       }
       const j = this.previewJob ?? fxJob(v.fx);
       if (j !== this.job) this.setJob(j);
@@ -3995,6 +3995,8 @@ export interface BBAnim {
   lefty: boolean;
   v?: number;
   gear?: 'bat' | 'run' | 'field';
+  /** 3B の仕事を決めて描く（0 = 美容師・1 = バンドマン・2 = バーテンダー）。ないときは役目で決める */
+  job?: number;
   /** キャッチャー：ミットを構える所（ホームベースの上の左右・高さ m。キャッチャーから見て +x が左手の側） */
   aim?: [number, number];
 }
