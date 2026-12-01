@@ -10,6 +10,9 @@ import type { InputState, ViewFighter } from '../shared/types';
 import { FighterModel, batGeometry, batStyle, type BBAnim } from './fighterModel';
 import { Stadium, type StadiumBoard } from './stadium';
 
+/** 大型ビジョンに大きく出す場面 */
+type BoardScene = Pick<StadiumBoard, 'big' | 'bigStyle' | 'sub' | 'ribbon' | 'hero' | 'from' | 'to' | 'p'>;
+
 /** 野球のスタジアム（種類はあとで増やす） */
 export const STADIUMS: { id: string; name: string; desc: string; thumb: string }[] = [
   { id: 'day', name: 'トバセ・スタジアム', desc: '昼の屋外球場', thumb: 'linear-gradient(#7cc4ff 0 45%, #2f8f3a 45% 75%, #c98a4b 75%)' },
@@ -140,17 +143,23 @@ export class BaseballScreen {
   private ended = false;
   private stadium: Stadium;
   /** 大型ビジョンに「HOME RUN」を出しておく残り時間（秒） */
-  private boardBigT = 0;
-  private boardBig = '';
-  /** 大きく出すときの見せ方（ホームラン・サヨナラは金の放射）と、サヨナラのあとに出す決めた人の紹介（boardBigT がこれ以下になったら切り替える） */
-  private boardStyle: Pick<StadiumBoard, 'bigStyle' | 'sub' | 'ribbon'> = {};
-  private boardHero: { at: number; hero: NonNullable<StadiumBoard['hero']> } | null = null;
-  /** 大型ビジョンに大きく出す（style なし = 虹色の背景） */
-  private setBig(text: string, sec: number, style: Pick<StadiumBoard, 'bigStyle' | 'sub' | 'ribbon'> = {}): void {
-    this.boardBig = text;
-    this.boardBigT = sec;
-    this.boardStyle = style;
-    this.boardHero = null;
+  /** 大型ビジョンに順に出す場面（sec 秒ずつ）。なくなったら通常の表示 */
+  private boardQ: { sec: number; b: BoardScene }[] = [];
+  private boardQT = 0;
+  /** 大型ビジョンに場面を順に出す（今出ているものは消す） */
+  private showBoard(...scenes: { sec: number; b: BoardScene }[]): void {
+    this.boardQ = scenes;
+    this.boardQT = 0;
+  }
+  private teamHex(t: number): string {
+    return '#' + TEAM_COLORS[this.teamColor(t)].toString(16).padStart(6, '0');
+  }
+  /** 点が入ったときの、点数が切り替わる場面（to = 入ったあとの点） */
+  private scoreScene(team: number, runs: number, sec = 2.4): { sec: number; b: BoardScene } {
+    const to: [number, number] = [this.game.score[0], this.game.score[1]];
+    const from: [number, number] = [to[0], to[1]];
+    from[team] = Math.max(0, from[team] - runs);
+    return { sec, b: { bigStyle: 'score', big: 'SCORE', from, to } };
   }
 
   constructor(setup: BBSetup, mySlot: number, hooks: BBHooks, uiRoot: HTMLElement, stadiumId = 'day') {
@@ -565,7 +574,7 @@ export class BaseballScreen {
       this.message('プレイボール！<small>PLAY BALL</small>', 'playball', 2);
       this.hooks.sound('playball');
       this.stadium.cheer(0.6);
-      this.setBig('PLAY BALL!', 2.4);
+      this.showBoard({ sec: 2.4, b: { big: 'PLAY BALL!', bigStyle: 'burst', sub: 'TOBASE STADIUM', ribbon: '#1b8a4a' } });
     }
     // 打席に入るとき：打者と投手の、この試合の成績を出す（2.8秒）
     if (g0.phase === 'ready' && !g0.finished && g0.pa !== this.introPa && !this.opening) {
@@ -579,7 +588,13 @@ export class BaseballScreen {
     this.updateScene(dt);
     this.updateUi(false);
     this.stadium.update(dt, this.time);
-    if (this.boardBigT > 0) this.boardBigT -= dt;
+    if (this.boardQ.length > 0) {
+      this.boardQT += dt;
+      if (this.boardQT >= this.boardQ[0].sec) {
+        this.boardQ.shift();
+        this.boardQT = 0;
+      }
+    }
     this.updateBoard();
     if (this.game.finished && !this.ended) {
       this.ended = true;
@@ -654,11 +669,15 @@ export class BaseballScreen {
           window.setTimeout(() => this.fireworks(), 1400);
           this.stadium.cheer(1);
           // 大型ビジョン：金の放射の「サヨナラ」のあと、決めた人の紹介（喜んだ顔・決まり方・名前）
+          // （間に点数が切り替わる場面）
           const bt = this.game.batter;
           const bc = this.teamColor(bt.team % 2);
-          const tc = '#' + TEAM_COLORS[bc].toString(16).padStart(6, '0');
-          this.setBig('サヨナラ', 7, { bigStyle: 'burst', sub: 'WALK-OFF WIN!', ribbon: tc });
-          this.boardHero = { at: 4.4, hero: { face: this.facePortrait(bt.charId, bc, 'win'), label: `サヨナラ${wname || '勝ち'}`, name: bt.name, char: getCharacter(bt.charId).name, color: tc } };
+          const tc = this.teamHex(bt.team % 2);
+          this.showBoard(
+            { sec: 2.2, b: { big: 'サヨナラ', bigStyle: 'burst', sub: 'WALK-OFF WIN!', ribbon: tc } },
+            this.scoreScene(this.game.half, e.runs, 1.9),
+            { sec: 4, b: { bigStyle: 'hero', hero: { face: this.facePortrait(bt.charId, bc, 'win'), label: `サヨナラ${wname || '勝ち'}`, name: bt.name, char: getCharacter(bt.charId).name, color: tc } } },
+          );
           const fl = this.ui.querySelector<HTMLElement>('.bb-flash')!;
           fl.classList.remove('show');
           void fl.offsetWidth;
@@ -674,13 +693,15 @@ export class BaseballScreen {
         // 観客が立ち上がって跳ねる・大型ビジョンに大きく出す
         if (e.r === 'homer' || e.runs > 0) {
           this.stadium.cheer(e.r === 'homer' ? 1 : 0.7);
+          // 金の放射（下の帯に打った人と結果。帯はチームの色）のあと、点数が切り替わる場面
+          const bt = this.game.batter;
+          const tc = this.teamHex(bt.team % 2);
           if (e.r === 'homer') {
-            // ホームラン：金の放射。下の帯に打った人と、何点のホームランか（帯はチームの色）
-            const bt = this.game.batter;
-            const tc = '#' + TEAM_COLORS[this.teamColor(bt.team % 2)].toString(16).padStart(6, '0');
             const kind = e.runs >= 4 ? '満塁ホームラン' : e.runs >= 2 ? `${e.runs}ランホームラン` : 'ソロホームラン';
-            this.setBig('ホームラン', 4, { bigStyle: 'burst', sub: `${bt.name}　${kind}`, ribbon: tc });
-          } else this.setBig(e.runs > 1 ? `${e.runs}点！` : 'SCORE!', 2.6);
+            this.showBoard({ sec: 3.2, b: { big: 'ホームラン', bigStyle: 'burst', sub: `${bt.name}　${kind}`, ribbon: tc } }, this.scoreScene(this.game.half, e.runs));
+          } else if (e.runs > 0) {
+            this.showBoard({ sec: 2.2, b: { big: `${e.runs}点！`, bigStyle: 'burst', sub: `${bt.name}　${name}`, ribbon: tc } }, this.scoreScene(this.game.half, e.runs));
+          }
         } else if (hit) this.stadium.cheer(0.35);
         break;
       }
@@ -697,7 +718,7 @@ export class BaseballScreen {
           this.message(`延長${g.inning}回${g.half === 0 ? '表' : '裏'}<small>${g.half === 0 && g.inning === g.setup.innings + 1 ? '同点のため延長戦！' : 'EXTRA INNING'}</small>`, 'change extra', 2);
           if (g.half === 0) {
             this.stadium.cheer(0.6);
-            this.setBig('EXTRA INNING', 2.6);
+            this.showBoard({ sec: 2.6, b: { big: '延長戦', bigStyle: 'burst', sub: `延長${g.inning}回　EXTRA INNING`, ribbon: '#d9661a' } });
           }
         } else say(`${g.inning}回${g.half === 0 ? '表' : '裏'}`, 'change');
         break;
@@ -886,10 +907,24 @@ export class BaseballScreen {
   }
 
   /** 試合終了のときの MVP（大型ビジョンに出す） */
-  private mvpText(): string {
-    const slot = bbMvp(this.game);
-    const p = this.game.setup.players.find((x) => x.slot === slot);
-    return p ? `MVP ${p.name}` : '';
+  /** 今、大型ビジョンに大きく出す場面（なければ通常の表示）。試合が終わったら「GAME SET」と MVP の紹介を交互に */
+  private boardNow(): BoardScene {
+    const cur = this.boardQ[0];
+    if (cur) return cur.b.bigStyle === 'score' ? { ...cur.b, p: Math.min(1, Math.round((this.boardQT / 0.6) * 15) / 15) } : cur.b;
+    const g = this.game;
+    if (!g.finished) return {};
+    const w = g.winner;
+    const slot = bbMvp(g);
+    const mvp = g.setup.players.find((x) => x.slot === slot);
+    if (mvp && this.time % 6 >= 3) {
+      const c = this.teamColor(mvp.team % 2);
+      return { bigStyle: 'hero', hero: { face: this.facePortrait(mvp.charId, c, 'win'), label: 'MVP', name: mvp.name, char: getCharacter(mvp.charId).name, color: this.teamHex(mvp.team % 2) } };
+    }
+    const names = [0, 1].map((t) => {
+      const ps = g.teamPlayers(t);
+      return ps.length <= 1 ? (ps[0]?.name ?? '') : `${t === 0 ? '先攻' : '後攻'}チーム`;
+    });
+    return { big: 'GAME SET', bigStyle: 'burst', sub: w < 0 ? '引き分け' : `${names[w]}の${g.walkoff ? 'サヨナラ' : ''}勝ち`, ribbon: w < 0 ? '#59627a' : this.teamHex(w) };
   }
 
   /** 打席の登場：打者・投手の名前とキャラ、この試合の成績（チーム戦でも1人ずつ） */
@@ -1771,8 +1806,7 @@ export class BaseballScreen {
       balls: g.balls,
       strikes: g.strikes,
       outs: g.outs,
-      big: this.boardBigT > 0 ? this.boardBig : g.finished ? (this.time % 4 < 2 || !this.mvpText() ? 'GAME SET' : this.mvpText()) : undefined,
-      ...(this.boardBigT > 0 ? (this.boardHero && this.boardBigT <= this.boardHero.at ? { bigStyle: 'hero' as const, hero: this.boardHero.hero } : this.boardStyle) : {}),
+      ...this.boardNow(),
       colors: [col(0), col(1)],
     });
   }

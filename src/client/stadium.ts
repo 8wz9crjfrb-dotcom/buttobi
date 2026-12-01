@@ -26,7 +26,11 @@ export interface StadiumBoard {
    * burst = 紺の背景に金色の光と紙吹雪、金色の文字（big）と下の帯（sub、帯の色は ribbon）。ホームラン・サヨナラ
    * hero = 決めた人の紹介（喜んだ顔・決まり方・名前・キャラ名。背景は勝ったチームの色）
    */
-  bigStyle?: 'burst' | 'hero';
+  bigStyle?: 'burst' | 'hero' | 'score';
+  /** score：点が入る前と後の点数、切り替わりの進み具合（0〜1） */
+  from?: [number, number];
+  to?: [number, number];
+  p?: number;
   sub?: string;
   ribbon?: string;
   hero?: { face: string; label: string; name: string; char: string; color: string };
@@ -624,6 +628,87 @@ export class Stadium {
       g.fillText(sub, W / 2, 349, w - 40);
     }
   }
+  /** ビジョン：点数が切り替わる（入ったほうの数字が下からせり上がり、金色に光る） */
+  private drawScore(g: CanvasRenderingContext2D, b: StadiumBoard, from: [number, number], to: [number, number], p: number): void {
+    const W = 1024;
+    const H = 420;
+    g.fillStyle = '#0d1430';
+    g.fillRect(0, 0, W, H);
+    // 放射の光（金の放射より控えめ）
+    g.save();
+    g.translate(W / 2, H / 2 + 20);
+    for (let i = 0; i < 24; i++) {
+      g.rotate(Math.PI / 12);
+      g.fillStyle = i % 2 ? 'rgba(255,200,60,0.09)' : 'rgba(255,230,140,0.03)';
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.lineTo(900, -120);
+      g.lineTo(900, 120);
+      g.fill();
+    }
+    g.restore();
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = '#ffd23f';
+    g.font = '900 40px sans-serif';
+    g.fillText('SCORE', W / 2, 46);
+    const xs = [290, 734];
+    const cy = 215;
+    const ease = 1 - (1 - p) * (1 - p) * (1 - p);
+    for (let t = 0; t < 2; t++) {
+      const x = xs[t];
+      // チームの名前（色の帯）
+      g.fillStyle = b.colors[t];
+      g.fillRect(x - 190, 330, 380, 58);
+      g.fillStyle = '#ffffff';
+      g.font = 'bold 36px sans-serif';
+      g.fillText(b.teams[t], x, 360, 350);
+      // 数字の枠
+      g.fillStyle = 'rgba(0,0,0,0.45)';
+      g.fillRect(x - 150, cy - 125, 300, 250);
+      g.strokeStyle = 'rgba(255,255,255,0.18)';
+      g.lineWidth = 4;
+      g.strokeRect(x - 150, cy - 125, 300, 250);
+      const changed = from[t] !== to[t];
+      g.save();
+      g.beginPath();
+      g.rect(x - 150, cy - 125, 300, 250);
+      g.clip();
+      g.font = '900 210px sans-serif';
+      g.lineJoin = 'round';
+      const digit = (v: number, y: number, a: number, gold: boolean) => {
+        g.globalAlpha = a;
+        g.lineWidth = 18;
+        g.strokeStyle = gold ? '#3a1d00' : '#000000';
+        g.strokeText(String(v), x, y);
+        if (gold) {
+          const gg = g.createLinearGradient(0, y - 100, 0, y + 100);
+          gg.addColorStop(0, '#fff7c2');
+          gg.addColorStop(0.5, '#ffd23f');
+          gg.addColorStop(1, '#e08a00');
+          g.fillStyle = gg;
+        } else g.fillStyle = '#ffffff';
+        g.fillText(String(v), x, y);
+        g.globalAlpha = 1;
+      };
+      if (!changed) digit(to[t], cy + 8, 1, false);
+      else {
+        // 前の数字は上へ抜け、新しい数字が下から入る
+        if (ease < 1) digit(from[t], cy + 8 - ease * 250, 1 - ease, false);
+        digit(to[t], cy + 8 + (1 - ease) * 250, Math.max(0.2, ease), true);
+      }
+      g.restore();
+      if (changed && p >= 1) {
+        // 入ったあとは枠を金色に
+        g.strokeStyle = '#ffd23f';
+        g.lineWidth = 8;
+        g.strokeRect(x - 150, cy - 125, 300, 250);
+      }
+    }
+    g.fillStyle = '#ffffff';
+    g.font = '900 120px sans-serif';
+    g.fillText('-', W / 2, cy);
+  }
   /** ビジョン：決めた人の紹介（喜んだ顔・決まり方・名前・キャラ名） */
   private drawHero(g: CanvasRenderingContext2D, h: NonNullable<StadiumBoard['hero']>, img: HTMLImageElement | null): void {
     const W = 1024;
@@ -690,6 +775,11 @@ export class Stadium {
     g.fillRect(0, 0, 1024, 420);
     if (b.big && b.bigStyle === 'burst') {
       this.drawBurst(g, b.big, b.sub ?? '', b.ribbon ?? '#c8102e');
+      this.boardTex.needsUpdate = true;
+      return;
+    }
+    if (b.bigStyle === 'score' && b.from && b.to) {
+      this.drawScore(g, b, b.from, b.to, b.p ?? 1);
       this.boardTex.needsUpdate = true;
       return;
     }
