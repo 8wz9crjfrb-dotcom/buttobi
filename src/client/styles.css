@@ -6529,6 +6529,56 @@ table.rec td:first-child {
   text-align: center;
   white-space: nowrap;
 }
+/* 野球：打席に入るときの、打者と投手の紹介（この試合の成績）。右上のカウントの下に、ボタンと重ならないように */
+.bb-intro {
+  position: absolute;
+  right: calc(10px + var(--safe-r, 0px));
+  top: calc(72px + var(--safe-t, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(16px);
+  transition: opacity 0.25s, transform 0.25s;
+}
+.bb-intro.show {
+  opacity: 1;
+  transform: none;
+}
+.bb-intro .row {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: baseline;
+  column-gap: 6px;
+  padding: 4px 12px 5px 8px;
+  border-radius: 10px;
+  background: rgba(10, 12, 30, 0.84);
+  border-left: 5px solid var(--tc);
+  color: #fff;
+  white-space: nowrap;
+  max-width: 250px;
+}
+.bb-intro .lab {
+  font-size: 11px;
+  font-weight: 900;
+  color: #ffd23f;
+}
+.bb-intro b {
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bb-intro small {
+  font-size: 10px;
+  color: #b9c3d8;
+}
+.bb-intro em {
+  grid-column: 1 / -1;
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 700;
+}
 .bb-msg small {
   display: block;
   font-size: 20px;
@@ -6591,6 +6641,56 @@ table.rec td:first-child {
 }
 .bb-mine {
   text-align: center;
+}
+.bb-mvp {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0 4px;
+}
+.bb-mvp span {
+  background: linear-gradient(90deg, #ffd23f, #ff9a3c);
+  color: #1a1a2e;
+  font-weight: 900;
+  padding: 1px 10px;
+  border-radius: 999px;
+}
+.bb-mvp b {
+  font-size: 18px;
+}
+.bb-mvp small {
+  color: var(--muted);
+}
+.bb-mvp em {
+  font-style: normal;
+  font-size: 12px;
+  width: 100%;
+  text-align: center;
+}
+.bb-lines {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  margin-top: 6px;
+}
+.bb-lines th {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 700;
+}
+.bb-lines td {
+  padding: 3px 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  white-space: nowrap;
+}
+.bb-lines td.nm {
+  border-left: 4px solid var(--tc);
+  font-weight: 800;
+}
+.bb-lines tr.me td {
+  background: rgba(255, 210, 63, 0.1);
 }
 .bb-coins {
   text-align: center;

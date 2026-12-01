@@ -1,5 +1,5 @@
 // 野球（CPUと1対1）の計算が意図どおりに動くかを確かめる
-import { Baseball, BBCpu, BB, zoneOut, hitsBatter, bbRep, pitchShift, bbStats, ballPath, computePlay, bbRunK, FIELD_POS, type HitInit, type BBSetup, type PitchKind } from '../src/shared/baseball';
+import { Baseball, BBCpu, BB, zoneOut, hitsBatter, bbRep, pitchShift, bbStats, ballPath, computePlay, bbRunK, bbLine, bbMvp, FIELD_POS, type HitInit, type BBSetup, type PitchKind } from '../src/shared/baseball';
 import { BTN_A, type InputState } from '../src/shared/types';
 
 let fail = 0;
@@ -553,6 +553,20 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8, skill = false) => {
   const vf = fast.runners.find((r) => r.from < 0)?.v ?? 0;
   const vs = slow.runners.find((r) => r.from < 0)?.v ?? 0;
   check('走力：走る人の速さがプレーに入る（画面もこの速さで走る）', vf > vs && Math.abs(vf / vs - 1.12 / 0.88) < 1e-6, `${vf.toFixed(2)} / ${vs.toFixed(2)} m/秒`);
+}
+
+// ---- 1人ずつの成績と MVP（チーム戦でも分ける）
+{
+  const log: [number, import('../src/shared/baseball').BBResult, number][] = [
+    [0, 'homer', 1], [0, 'single', 1], [2, 'strikeout', 1], [2, 'walk', 3],
+    [1, 'strikeout', 0], [3, 'strikeout', 2], [1, 'groundout', 0],
+  ];
+  const l0 = bbLine(log, 0);
+  const l1 = bbLine(log, 1);
+  check('成績：打数・安打・本塁打・四死球を1人ずつ数える', l0.ab === 2 && l0.h === 2 && l0.hr === 1 && bbLine(log, 2).bb === 1 && bbLine(log, 2).ab === 1);
+  check('成績：投げた人ごとに、打者・奪三振・被安打を数える', l1.bf === 3 && l1.k === 1 && l1.ha === 2 && bbLine(log, 0).k === 1);
+  const g = { setup: { players: [0, 1, 2, 3].map((slot) => ({ slot, name: String(slot), charId: 'guard', cpu: true, level: 5, team: slot % 2 })), innings: 1, seed: 1 }, log, winner: 0 };
+  check('MVP：ホームランとヒットを打った人', bbMvp(g) === 0, String(bbMvp(g)));
 }
 
 void N;

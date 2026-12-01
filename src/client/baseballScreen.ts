@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { CHARACTERS, getCharacter, TEAM_COLORS } from '../shared/characters';
 import { defaultCostume } from '../shared/costumes';
-import { Baseball, BASES, BAT_SKILLS, BB, FIELD_POS, bbHand, handText, skillBase, type BBPlay, BBCpu, BB_RESULT_NAMES, bbRep, bbStats, pitchKmh, pitchShift, PITCH_KINDS, PITCH_NAMES, PITCH_SKILLS, type BBPlayer, type BBSetup, type PitchKind } from '../shared/baseball';
+import { Baseball, bbLine, bbMvp, BASES, BAT_SKILLS, BB, FIELD_POS, bbHand, handText, skillBase, type BBPlay, BBCpu, BB_RESULT_NAMES, bbRep, bbStats, pitchKmh, pitchShift, PITCH_KINDS, PITCH_NAMES, PITCH_SKILLS, type BBPlayer, type BBSetup, type PitchKind } from '../shared/baseball';
 import { BTN_A, BTN_B } from '../shared/types';
 import type { InputState, ViewFighter } from '../shared/types';
 import { FighterModel, batGeometry, batStyle, type BBAnim } from './fighterModel';
@@ -111,6 +111,8 @@ export class BaseballScreen {
   private callT = -1;
   private catchAim: [number, number] = [0, 0.75];
   private prevPhase = '';
+  private introPa = -1;
+  private introT = 0;
   private tmpV = new THREE.Vector3();
   private cursorResets = 0;
   /** 打者の動き：振った・空振り（よろける）・見逃し */
@@ -291,6 +293,7 @@ export class BaseballScreen {
       <div class="bb-timing"></div>
       <div class="bb-flash"></div>
       <div class="bb-msg"></div>
+      <div class="bb-intro"></div>
       <div class="bb-help"></div>`;
     uiRoot.appendChild(this.ui);
     // 球種のボタン（投げる番のときだけ出す）
@@ -538,6 +541,15 @@ export class BaseballScreen {
       this.cursorResets++;
     }
     this.prevPhase = g0.phase;
+    // 打席に入るとき：打者と投手の、この試合の成績を出す（2.8秒）
+    if (g0.phase === 'ready' && !g0.finished && g0.pa !== this.introPa) {
+      this.introPa = g0.pa;
+      this.showIntro();
+    }
+    if (this.introT > 0) {
+      this.introT -= dt;
+      if (this.introT <= 0) this.ui.querySelector('.bb-intro')!.classList.remove('show');
+    }
     this.updateScene(dt);
     this.updateUi(false);
     this.stadium.update(dt, this.time);
@@ -714,6 +726,32 @@ export class BaseballScreen {
         tb.g.rotation.set(Math.PI / 2, tb.g.rotation.z, 0.3);
       }
     }
+  }
+
+  /** 試合終了のときの MVP（大型ビジョンに出す） */
+  private mvpText(): string {
+    const slot = bbMvp(this.game);
+    const p = this.game.setup.players.find((x) => x.slot === slot);
+    return p ? `MVP ${p.name}` : '';
+  }
+
+  /** 打席の登場：打者・投手の名前とキャラ、この試合の成績（チーム戦でも1人ずつ） */
+  private showIntro(): void {
+    const g = this.game;
+    const col = (t: number) => '#' + TEAM_COLORS[this.teamColor(t)].toString(16).padStart(6, '0');
+    const bat = g.batter;
+    const pit = g.pitcher;
+    const b = bbLine(g.log, bat.slot);
+    const p = bbLine(g.log, pit.slot);
+    const batText = b.ab + b.bb === 0 ? 'この試合はじめての打席' : `この試合 ${b.ab}打数${b.h}安打${b.hr ? `・本塁打${b.hr}` : ''}${b.bb ? `・四死球${b.bb}` : ''}`;
+    const pitText = p.bf === 0 ? 'この試合はじめての登板' : `この試合 打者${p.bf}人・奪三振${p.k}・被安打${p.ha}`;
+    const el = this.ui.querySelector<HTMLElement>('.bb-intro')!;
+    el.innerHTML = `<div class="row bat" style="--tc:${col(bat.team % 2)}"><span class="lab">打者</span><b>${esc(bat.name)}</b><small>${esc(getCharacter(bat.charId).name)}</small><em>${batText}</em></div>
+      <div class="row pit" style="--tc:${col(pit.team % 2)}"><span class="lab">投手</span><b>${esc(pit.name)}</b><small>${esc(getCharacter(pit.charId).name)}</small><em>${pitText}</em></div>`;
+    el.classList.remove('show');
+    void el.offsetWidth;
+    el.classList.add('show');
+    this.introT = 2.8;
   }
 
   /** スライディングの土ぼこり */
@@ -1566,7 +1604,7 @@ export class BaseballScreen {
       balls: g.balls,
       strikes: g.strikes,
       outs: g.outs,
-      big: this.boardBigT > 0 ? this.boardBig : g.finished ? 'GAME SET' : undefined,
+      big: this.boardBigT > 0 ? this.boardBig : g.finished ? (this.time % 4 < 2 || !this.mvpText() ? 'GAME SET' : this.mvpText()) : undefined,
       colors: [col(0), col(1)],
     });
   }

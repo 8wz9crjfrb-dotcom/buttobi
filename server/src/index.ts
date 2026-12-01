@@ -747,6 +747,12 @@ export class Room extends DurableObject<Env> {
         if (l.humans.some((h) => h.slot !== l.hostSlot && conn.has(h.slot) && !h.ready)) return;
         // トーナメントの途中は、ホストだけでは始められない（全員の「OK！」か、予想がそろうか、時間で始まる）
         if (l.tourOn && l.tour && l.tour.champion < 0) return;
+        // 野球は赤・青を同じ人数にしないと始められない（奇数人ではできない）
+        if (l.rules.mode === 'baseball') {
+          const ps = this.lobbyInfo().players;
+          const red = ps.filter((p) => (p.team ?? 0) % 2 === 0).length;
+          if (red * 2 !== ps.length) return;
+        }
         this.startFromLobby();
         return;
       }

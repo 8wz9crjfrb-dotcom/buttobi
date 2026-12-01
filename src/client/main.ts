@@ -48,7 +48,7 @@ import { claimLogin, recordBaseballWin, DUP_REFUND, GACHA_COST, LOGIN_REWARDS, l
 const URSP = '<i class="ur-sp" aria-hidden="true"></i>';
 import { COSTUMES, GACHA_COSTUMES, getCostume, rarityName } from '../shared/costumes';
 import { BaseballScreen, STADIUMS, type BBPadState } from './baseballScreen';
-import { BAT_SKILLS, bbRep, bbStats, handText, PITCH_NAMES, PITCH_SKILLS, type Baseball } from '../shared/baseball';
+import { BAT_SKILLS, bbLine, bbMvp, bbRep, bbStats, handText, PITCH_NAMES, PITCH_SKILLS, type Baseball } from '../shared/baseball';
 
 registerServiceWorker();
 preventZoomGestures();
@@ -661,6 +661,22 @@ function showBaseballResult(g: Baseball, mySlot: number, online = false): void {
     if (myTeam < 0) return `${TEAM_NAMES[t]}チーム`;
     return t === myTeam ? 'あなたのチーム' : '相手チーム';
   });
+  // MVP と、1人ずつのこの試合の成績（チーム戦でも分ける）
+  const mvp = bbMvp(g);
+  const mvpP = g.setup.players.find((p) => p.slot === mvp);
+  const lineOf = (slot: number) => {
+    const l = bbLine(g.log, slot);
+    return { bat: `${l.ab}打数${l.h}安打${l.hr ? `・本塁打${l.hr}` : ''}${l.bb ? `・四死球${l.bb}` : ''}`, pit: l.bf ? `打者${l.bf}人・奪三振${l.k}・被安打${l.ha}` : '－' };
+  };
+  const mvpHtml = mvpP ? `<div class="bb-mvp"><span>MVP</span><b>${esc(mvpP.name)}</b><small>${esc(getCharacter(mvpP.charId).name)}</small><em>${lineOf(mvp).bat}${bbLine(g.log, mvp).bf ? `／${lineOf(mvp).pit}` : ''}</em></div>` : '';
+  const lineTable = `<table class="bb-lines"><tr><th></th><th>打つ</th><th>投げる</th></tr>${[0, 1]
+    .flatMap((t) => g.teamPlayers(t))
+    .map((p) => {
+      const ln = lineOf(p.slot);
+      return `<tr class="${p.slot === mySlot ? 'me' : ''}"><td class="nm" style="--tc:${hex(TEAM_COLORS[(p.color ?? p.team) % 2])}">${p.slot === mvp ? '★' : ''}${esc(p.name)}</td><td>${ln.bat}</td><td>${ln.pit}</td></tr>`;
+    })
+    .join('')}</table>`;
+  void ab;
   const innings = g.lines[0].length;
   const head = Array.from({ length: innings }, (_, i) => `<th>${i + 1}</th>`).join('');
   const row = (t: number) => `<tr><td class="nm">${esc(names[t])}</td>${Array.from({ length: innings }, (_, i) => `<td>${g.lines[t][i] ?? 'x'}</td>`).join('')}<td class="tot">${g.score[t]}</td></tr>`;
@@ -671,7 +687,8 @@ function showBaseballResult(g: Baseball, mySlot: number, online = false): void {
       <h3>${title}</h3>
       <div class="modal-body">
         <table class="bb-line"><tr><th></th>${head}<th>計</th></tr>${row(0)}${row(1)}</table>
-        ${me ? `<p class="bb-mine">あなたの成績：${ab}打数 ${hits}安打${hr ? `（ホームラン ${hr}本）` : ''}${ks ? `・${ks}奪三振` : ''}</p>` : ''}
+        ${mvpHtml}
+        ${lineTable}
         ${coins > 0 ? `<p class="bb-coins">勝利 +${coins} コイン</p>` : me && w >= 0 && w === myTeam ? '<p class="bb-coins">今日の勝利コインは上限に達しています</p>' : ''}
       </div>
       ${
@@ -5312,7 +5329,10 @@ function showLobby(): void {
   const meReady = !!l.players.find((p) => p.slot === net.slot)?.ready;
   // ホスト以外の人が全員「準備OK」を押すまでは始められない
   const notReady = humanList.filter((p) => p.slot !== l.hostSlot && !p.ready).length;
-  const canStart = !l.inMatch && notReady === 0 && (tourLive || (tourOn ? l.players.length >= 3 : l.players.length >= 2 && (!l.rules.teams || teamCount >= 2)));
+  // 野球：赤・青を同じ人数にしないと始められない（奇数人ではできない）
+  const bbRed = l.players.filter((p) => (p.team ?? 0) % 2 === 0).length;
+  const bbUneven = l.rules.mode === 'baseball' && bbRed * 2 !== l.players.length;
+  const canStart = !l.inMatch && notReady === 0 && !bbUneven && (tourLive || (tourOn ? l.players.length >= 3 : l.players.length >= 2 && (!l.rules.teams || teamCount >= 2)));
   const startLabel = tourOn ? 'トーナメント開始！' : '対戦開始！';
   // トーナメントの途中：ホストの開始ボタンの代わりに、全員の「OK！」で次の試合へ
   const okHumans = l.players.filter((p) => !p.cpu && p.connected);
@@ -5348,6 +5368,7 @@ function showLobby(): void {
        <button class="btn" id="leave">抜ける</button>
        ${isHost && !tourOn && l.rules.teams && teamCount < 2 ? '<span class="muted">2チーム以上に分けてください</span>' : ''}
        ${isHost && tourOn && !tourLive && l.players.length < 3 ? '<span class="muted">トーナメントは3人から（CPUを足せます）</span>' : ''}
+       ${isHost && bbUneven ? `<span class="muted">野球は赤・青を同じ人数にしてください（今は赤${bbRed}人・青${l.players.length - bbRed}人。CPUを足すか、チームを変えてください）</span>` : ''}
        ${isHost ? `<span class="rule-sum">${tourOn ? `トーナメント（3位決定戦${l.tourThird !== false ? 'あり' : 'なし'}）・` : ''}${esc(ruleSummary(l.rules, l.stageId, cpus.length, cpuLevel, true))}</span>` : ''}
        ${isHost && !tourLive ? `<span class="ready-count ${allReady ? 'all' : ''}">準備OK ${readyN}/${humanN}${notReady ? '（全員そろうと始められます）' : ''}</span>` : ''}
        ${isHost && !tourLive ? `<button class="btn primary ${allReady && canStart ? 'glow' : ''}" id="start" ${canStart ? '' : 'disabled'}>${startLabel}</button>` : ''}

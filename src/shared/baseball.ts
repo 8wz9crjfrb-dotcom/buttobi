@@ -133,6 +133,60 @@ export const BAT_SKILLS: Record<BatSkill, { name: string; desc: string }> = {
   cling: { name: '粘着', desc: '少し外れた空振りもファウルにする' },
 };
 
+/** その試合の個人成績（打つ：打数・安打・本塁打・四死球、投げる：対戦した打者・奪三振・被安打） */
+export interface BBLine {
+  ab: number;
+  h: number;
+  hr: number;
+  bb: number;
+  bf: number;
+  k: number;
+  ha: number;
+}
+const HIT_R = new Set<BBResult>(['single', 'double', 'triple', 'homer']);
+export function bbLine(log: [number, BBResult, number][], slot: number): BBLine {
+  const o: BBLine = { ab: 0, h: 0, hr: 0, bb: 0, bf: 0, k: 0, ha: 0 };
+  for (const [b, r, p] of log) {
+    if (b === slot) {
+      if (r === 'walk' || r === 'hbp') o.bb++;
+      else o.ab++;
+      if (HIT_R.has(r)) o.h++;
+      if (r === 'homer') o.hr++;
+    }
+    if (p === slot) {
+      o.bf++;
+      if (r === 'strikeout') o.k++;
+      if (HIT_R.has(r)) o.ha++;
+    }
+  }
+  return o;
+}
+/** MVP の点：打撃（単打1・二塁打2・三塁打3・本塁打4・四死球0.5）＋投球（奪三振1・打ち取り0.4・被安打-0.5）＋勝ったチーム1 */
+export function bbMvpScore(log: [number, BBResult, number][], slot: number, won: boolean): number {
+  let v = won ? 1 : 0;
+  const W: Partial<Record<BBResult, number>> = { single: 1, double: 2, triple: 3, homer: 4, walk: 0.5, hbp: 0.5 };
+  for (const [b, r, p] of log) {
+    if (b === slot) v += W[r] ?? 0;
+    if (p === slot) v += r === 'strikeout' ? 1 : HIT_R.has(r) ? -0.5 : r === 'walk' || r === 'hbp' ? -0.2 : 0.4;
+  }
+  return v;
+}
+
+/** その試合の MVP（点がいちばん高い人。同じなら勝ったチーム、それでも同じなら打撃の点が高い人）。-1 = だれもいない */
+export function bbMvp(g: { setup: BBSetup; log: [number, BBResult, number][]; winner: number }): number {
+  let best = -1;
+  let bestV = -Infinity;
+  for (const p of g.setup.players) {
+    const won = g.winner >= 0 && p.team % 2 === g.winner;
+    const v = bbMvpScore(g.log, p.slot, won) + (won ? 0.001 : 0);
+    if (v > bestV) {
+      bestV = v;
+      best = p.slot;
+    }
+  }
+  return best;
+}
+
 /** 野球の決まりと数値 */
 export const BB = {
   /** ピッチャーが投げる位置と、ホームベースまでの距離 */
