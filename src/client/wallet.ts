@@ -190,6 +190,17 @@ export function claimLogin(w: Wallet, now = new Date()): { day: number; amount: 
 /** CPU戦・オンライン対戦の勝利でもらえるコインの、1日の上限（称号・ログインボーナス・ミッションなどは含めない） */
 export const WIN_DAILY_CAP = 1000;
 
+/** 野球：勝ったチームの人がもらえるコイン（勝利数・勝利ボーナス・ミッションには数えない。1日の上限には含める） */
+export const BB_WIN_COINS = 30;
+export function recordBaseballWin(w: Wallet, now = new Date()): number {
+  const before = winCoinsToday(w, now);
+  const got = Math.max(0, Math.min(BB_WIN_COINS, WIN_DAILY_CAP - before));
+  w.winDay = dayKey(now);
+  w.winToday = before + got;
+  w.coins += got;
+  return got;
+}
+
 /** 今日、勝利でもらったコイン（日付が変わっていたら0） */
 export function winCoinsToday(w: Wallet, now = new Date()): number {
   return w.winDay === dayKey(now) ? w.winToday ?? 0 : 0;

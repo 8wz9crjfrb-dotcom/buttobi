@@ -46,6 +46,8 @@ export interface Progress {
   tour?: { wins: number; third: number; second?: number };
   /** ルール（モード）ごとの勝ち数（称号用） */
   modeWins?: Record<string, number>;
+  /** 野球の成績（試合・勝ち・安打・ホームラン・投げて取った三振）。称号に使う */
+  bb?: { games: number; wins: number; hits: number; hr: number; ks: number };
   /** 勝敗予想の成績（予想した回数・当たった回数・予想でもらったコイン） */
   pred?: { n: number; hit: number; coins: number };
   /** メニューの赤い点：最後にその画面を開いたときの状態（開くと赤い点が消える） */

@@ -6592,6 +6592,11 @@ table.rec td:first-child {
 .bb-mine {
   text-align: center;
 }
+.bb-coins {
+  text-align: center;
+  font-weight: 900;
+  color: #ffd23f;
+}
 .bb-speed {
   position: absolute;
   top: calc(64px + var(--safe-t));

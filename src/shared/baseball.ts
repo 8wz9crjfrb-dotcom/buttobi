@@ -219,7 +219,7 @@ export const BB = {
   /** 走者の速さ（m/秒）と、打ってから走り出すまで（フレーム）、次の塁を狙うときの余裕（フレーム） */
   runV: 7.4,
   runStart: 15,
-  safeMargin: 50,
+  safeMargin: 40,
   /** 塁にいた走者が、送球より遅れてもこれ（フレーム）までなら次の塁へ突っ込む（際どいプレーで刺せることがある） */
   runnerDare: 10,
   /** ダブルプレーで、塁で捕ってから1塁へ投げるまで（フレーム） */
@@ -373,7 +373,8 @@ export class Baseball {
   lastResult: BBResult | null = null;
   lastRuns = 0;
   /** 打席の結果の記録（自分の成績用）：[slot, 結果] */
-  log: [number, BBResult][] = [];
+  /** 打席の結果：[打った人, 結果, 投げた人] */
+  log: [number, BBResult, number][] = [];
   events: BBEvent[] = [];
   private prevButtons = new Map<number, number>();
   /** 当たりを計算するための、ホームベースでの球の位置 */
@@ -1073,7 +1074,7 @@ export class Baseball {
     this.addRuns(runs);
     this.lastResult = r;
     this.lastRuns = runs;
-    this.log.push([this.batter.slot, r]);
+    this.log.push([this.batter.slot, r, this.pitcher.slot]);
     this.events.push({ k: 'result', r, runs, ...(pl?.note ? { note: pl.note } : {}) });
     this.resolved = r;
     this.phase = 'result';

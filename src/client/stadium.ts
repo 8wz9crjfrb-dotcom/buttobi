@@ -48,6 +48,8 @@ export class Stadium {
     private scene: THREE.Scene,
     private fenceAt: (deg: number) => number,
     private foulDeg: number,
+    /** ナイター（夜空・星・明かりのついた街・光る照明塔） */
+    private night = false,
   ) {
     this.buildSky();
     this.buildCity();
@@ -148,14 +150,37 @@ export class Stadium {
   private buildSky(): void {
     const [c, g] = this.canvas(4, 256);
     const grd = g.createLinearGradient(0, 0, 0, 256);
-    grd.addColorStop(0, '#2f7fd8');
-    grd.addColorStop(0.55, '#7cc0f5');
-    grd.addColorStop(0.72, '#cdeaff');
-    grd.addColorStop(1, '#e8f6ff');
+    if (this.night) {
+      grd.addColorStop(0, '#02061a');
+      grd.addColorStop(0.55, '#0a1438');
+      grd.addColorStop(0.75, '#1a2a5a');
+      grd.addColorStop(1, '#2a3a6a');
+    } else {
+      grd.addColorStop(0, '#2f7fd8');
+      grd.addColorStop(0.55, '#7cc0f5');
+      grd.addColorStop(0.72, '#cdeaff');
+      grd.addColorStop(1, '#e8f6ff');
+    }
     g.fillStyle = grd;
     g.fillRect(0, 0, 4, 256);
     const sky = this.add(new THREE.Mesh(new THREE.SphereGeometry(560, 32, 16), new THREE.MeshBasicMaterial({ map: this.tex(c), side: THREE.BackSide, fog: false, depthWrite: false })));
     this.disposables.push(sky.material as THREE.Material);
+    if (this.night) {
+      // 星（空の上のほうに散らす）
+      const rs = mulberry(5);
+      const pts: number[] = [];
+      for (let i = 0; i < 420; i++) {
+        const a = rs() * Math.PI * 2;
+        const el = 0.12 + rs() * 1.3;
+        pts.push(Math.cos(el) * Math.sin(a) * 520, Math.sin(el) * 520, Math.cos(el) * Math.cos(a) * 520);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      const pm = new THREE.PointsMaterial({ color: 0xffffff, size: 2, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.85 });
+      this.disposables.push(geo, pm);
+      this.root.add(new THREE.Points(geo, pm));
+      return;
+    }
     // 雲（白い丸をいくつか重ねる）
     const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, transparent: true, opacity: 0.92 });
     this.disposables.push(cloudMat);
@@ -177,14 +202,20 @@ export class Stadium {
   private buildCity(): void {
     // ビルの窓（縦横に並んだ明るい四角）
     const [c, g] = this.canvas(64, 128);
-    g.fillStyle = '#ffffff';
+    const rw = mulberry(13);
+    g.fillStyle = this.night ? '#000000' : '#ffffff';
     g.fillRect(0, 0, 64, 128);
-    g.fillStyle = '#c9d6e6';
-    for (let y = 6; y < 128; y += 12) for (let x = 5; x < 64; x += 11) g.fillRect(x, y, 6, 7);
+    for (let y = 6; y < 128; y += 12)
+      for (let x = 5; x < 64; x += 11) {
+        // 夜は、明かりのついた窓とついていない窓がまざる
+        g.fillStyle = this.night ? (rw() < 0.55 ? (rw() < 0.8 ? '#ffd88a' : '#bfe4ff') : '#000000') : '#c9d6e6';
+        g.fillRect(x, y, 6, 7);
+      }
     const win = this.tex(c);
-    const cols = [0x9aaac2, 0xa9b6cb, 0x8c9cb6, 0xb3bfd2];
+    const cols = this.night ? [0x2a3348, 0x313b52, 0x252d40, 0x363f58] : [0x9aaac2, 0xa9b6cb, 0x8c9cb6, 0xb3bfd2];
     const mats = cols.map((col) => {
-      const m = new THREE.MeshLambertMaterial({ color: col, map: win });
+      // 夜は窓の明かりを光らせる（明かりの絵を、光る色として使う）
+      const m = this.night ? new THREE.MeshLambertMaterial({ color: col, emissive: 0xffffff, emissiveMap: win }) : new THREE.MeshLambertMaterial({ color: col, map: win });
       this.disposables.push(m);
       return m;
     });
@@ -594,8 +625,20 @@ export class Stadium {
   }
   private buildLights(): void {
     const steel = this.mat(0x6a7488);
-    const lampMat = new THREE.MeshBasicMaterial({ color: 0xfffbe6 });
+    const lampMat = new THREE.MeshBasicMaterial({ color: this.night ? 0xffffff : 0xfffbe6, fog: !this.night });
     this.disposables.push(lampMat);
+    let glowMat: THREE.SpriteMaterial | null = null;
+    if (this.night) {
+      const [gc, gg] = this.canvas(128, 128);
+      const rg = gg.createRadialGradient(64, 64, 4, 64, 64, 64);
+      rg.addColorStop(0, 'rgba(255,252,230,0.95)');
+      rg.addColorStop(0.25, 'rgba(255,245,210,0.45)');
+      rg.addColorStop(1, 'rgba(255,240,200,0)');
+      gg.fillStyle = rg;
+      gg.fillRect(0, 0, 128, 128);
+      glowMat = new THREE.SpriteMaterial({ map: this.tex(gc), blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true });
+      this.disposables.push(glowMat);
+    }
     for (const deg of [-70, -32, 32, 70, 150, 210]) {
       const r = deg > 100 && deg < 260 ? 54 : deg === -70 || deg === 70 ? 62 : this.fenceAt(deg) + 24;
       const [x, z] = this.polar(deg, r);
@@ -608,6 +651,13 @@ export class Stadium {
       face.position.copy(head.position);
       face.lookAt(0, 30, 10);
       face.position.addScaledVector(new THREE.Vector3(-x, 0, 10 - z).normalize(), 0.45);
+      // ナイター：照明のまわりに光のにじみ
+      if (this.night && glowMat) {
+        const sp = new THREE.Sprite(glowMat);
+        sp.position.copy(face.position);
+        sp.scale.set(34, 26, 1);
+        this.root.add(sp);
+      }
     }
   }
   private buildDugouts(): void {

@@ -13,6 +13,7 @@ import { Stadium } from './stadium';
 /** 野球のスタジアム（種類はあとで増やす） */
 export const STADIUMS: { id: string; name: string; desc: string; thumb: string }[] = [
   { id: 'day', name: 'トバセ・スタジアム', desc: '昼の屋外球場', thumb: 'linear-gradient(#7cc4ff 0 45%, #2f8f3a 45% 75%, #c98a4b 75%)' },
+  { id: 'night', name: 'トバセ・スタジアム（ナイター）', desc: '照明が光る夜の球場', thumb: 'radial-gradient(circle at 20% 18%, #fffbe0 0 4%, transparent 5%), radial-gradient(circle at 80% 18%, #fffbe0 0 4%, transparent 5%), linear-gradient(#0a1230 0 45%, #2c8a3c 45% 75%, #b8844f 75%)' },
 ];
 
 export type BBPadState = 'select' | 'aim' | 'bat' | 'wait';
@@ -133,20 +134,27 @@ export class BaseballScreen {
   private boardBigT = 0;
   private boardBig = '';
 
-  constructor(setup: BBSetup, mySlot: number, hooks: BBHooks, uiRoot: HTMLElement) {
+  constructor(setup: BBSetup, mySlot: number, hooks: BBHooks, uiRoot: HTMLElement, stadiumId = 'day') {
     this.game = new Baseball(setup);
     this.cpu = new BBCpu(setup.seed);
     this.mySlot = mySlot;
     this.hooks = hooks;
     // ---- 球場（空・街・芝・内野・フェンス・スタンドと観客・大型ビジョン・照明は stadium.ts）
     const s = this.scene;
-    s.background = new THREE.Color(0x9fd4ff);
-    s.fog = new THREE.Fog(0xcfe8ff, 200, 520);
-    s.add(new THREE.HemisphereLight(0xffffff, 0x4a6040, 1.6));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.8);
-    sun.position.set(-30, 60, -20);
+    const night = stadiumId === 'night';
+    s.background = new THREE.Color(night ? 0x070c22 : 0x9fd4ff);
+    s.fog = new THREE.Fog(night ? 0x0b1430 : 0xcfe8ff, 200, 520);
+    // ナイターは、空からの光を弱くして、照明塔からの白い光で照らす
+    s.add(new THREE.HemisphereLight(night ? 0xdfe8ff : 0xffffff, night ? 0x2a3a30 : 0x4a6040, night ? 1.15 : 1.6));
+    const sun = new THREE.DirectionalLight(night ? 0xf4f7ff : 0xffffff, night ? 2.0 : 1.8);
+    sun.position.set(night ? 0 : -30, night ? 70 : 60, night ? 10 : -20);
     s.add(sun);
-    this.stadium = new Stadium(s, (deg) => this.game.fenceAt(deg), BB.foulDeg);
+    if (night) {
+      const fill = new THREE.DirectionalLight(0xe8eeff, 0.7);
+      fill.position.set(20, 50, -40);
+      s.add(fill);
+    }
+    this.stadium = new Stadium(s, (deg) => this.game.fenceAt(deg), BB.foulDeg, night);
     const add = <T extends THREE.Object3D>(o: T): T => {
       s.add(o);
       if (o instanceof THREE.Mesh) this.disposables.push(o.geometry, o.material as THREE.Material);

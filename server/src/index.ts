@@ -701,6 +701,7 @@ export class Room extends DurableObject<Env> {
           mode: (['time', 'stamina', 'area', 'ball', 'crown', 'vault', 'bounty', 'coins', 'baseball'] as const).find((m) => m === r?.mode) ?? 'stock',
           innings: [1, 2, 3, 5].includes(Number(r?.innings)) ? Number(r.innings) : 2,
           bbFirst: r?.bbFirst === 'a' || r?.bbFirst === 'b' ? r.bbFirst : 'random',
+          bbStadium: r?.bbStadium === 'night' ? 'night' : 'day',
           crownGoal: [20, 30, 45].includes(Number(r?.crownGoal)) ? Number(r.crownGoal) : 30,
           vaultHp: [250, 400, 600].includes(Number(r?.vaultHp)) ? Number(r.vaultHp) : 400,
           vaultGoal: [3, 5, 7].includes(Number(r?.vaultGoal)) ? Number(r.vaultGoal) : 3,

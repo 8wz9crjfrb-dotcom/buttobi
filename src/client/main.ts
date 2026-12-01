@@ -42,7 +42,7 @@ import { GameRenderer } from './renderer';
 import { applyUiSettings, loadSettings, saveSettings, type Settings } from './settings';
 import { applyTouchLayout, currentButtonPositions } from './touchLayout';
 import { checkTitles, MOVED_TITLES, RENAMED_TITLES, gachaBadge, markGachaSeen, markRecordsSeen, recordsBadge, HORDE_CPU_LEVEL, HORDE_LEVEL_STEP, hordeReward, loadProgress, MISSION_BONUS, MISSION_REWARD, missionGoal, missionText, recordMatch, refreshMissions, saveProgress, TITLES, TITLE_GROUPS, type MatchStats } from './progress';
-import { claimLogin, DUP_REFUND, GACHA_COST, LOGIN_REWARDS, loadWallet, PITY_LIMIT, pullGacha, recordWin, saveWallet, SSR_RATE, UR_PITY_LIMIT, UR_RATE, urAvailable, WIN_DAILY_CAP, testGrantAll, type PullResult } from './wallet';
+import { claimLogin, recordBaseballWin, DUP_REFUND, GACHA_COST, LOGIN_REWARDS, loadWallet, PITY_LIMIT, pullGacha, recordWin, saveWallet, SSR_RATE, UR_PITY_LIMIT, UR_RATE, urAvailable, WIN_DAILY_CAP, testGrantAll, type PullResult } from './wallet';
 
 /** UR のカード・衣装ボタンの上に舞うキラキラの粒（中身は styles.css の .ur-sp） */
 const URSP = '<i class="ur-sp" aria-hidden="true"></i>';
@@ -418,7 +418,7 @@ function startSession(s: Session): void {
 // ---------------------------------------------------------------------------
 // 野球（CPUと1対1）
 let bbScreen: BaseballScreen | null = null;
-let bbLast: { me: MatchSetup['players'][number]; cpus: MatchSetup['players'][number][]; innings: number; first?: MatchRules['bbFirst'] } | null = null;
+let bbLast: { me: MatchSetup['players'][number]; cpus: MatchSetup['players'][number][]; innings: number; first?: MatchRules['bbFirst']; stadium?: string } | null = null;
 const bbUiRoot = document.getElementById('app')!;
 
 /**
@@ -446,8 +446,8 @@ function resetPadAfterBaseball(): void {
  * CPU戦の野球。cpus の前から (人数-1) 人が味方、残りが相手（1チームの人数 = (cpus.length + 1) / 2）。
  * 打順はチームの中で順番に回り、ピッチャーはイニングごとに交代する
  */
-function startBaseball(me: MatchSetup['players'][number], cpus: MatchSetup['players'][number][], innings: number, first: MatchRules['bbFirst'] = 'random'): void {
-  bbLast = { me, cpus, innings, first };
+function startBaseball(me: MatchSetup['players'][number], cpus: MatchSetup['players'][number][], innings: number, first: MatchRules['bbFirst'] = 'random', stadium = settings.stadiumId ?? 'day'): void {
+  bbLast = { me, cpus, innings, first, stadium };
   const size = Math.max(1, Math.ceil((cpus.length + 1) / 2));
   // 先攻・後攻（ランダムなら毎試合ランダム）
   const meFirst = first === 'a' ? true : first === 'b' ? false : Math.random() < 0.5;
@@ -463,6 +463,7 @@ function startBaseball(me: MatchSetup['players'][number], cpus: MatchSetup['play
     },
     0,
     false,
+    stadium,
   );
 }
 
@@ -482,10 +483,11 @@ function startOnlineBaseball(setup: MatchSetup, mySlot: number): void {
     },
     mySlot,
     true,
+    setup.rules.bbStadium ?? 'day',
   );
 }
 
-function openBaseball(bbSetup: ConstructorParameters<typeof BaseballScreen>[0], mySlot: number, online: boolean): void {
+function openBaseball(bbSetup: ConstructorParameters<typeof BaseballScreen>[0], mySlot: number, online: boolean, stadium = 'day'): void {
   stopBaseball();
   bbOnline = online;
   clearScreen();
@@ -518,6 +520,7 @@ function openBaseball(bbSetup: ConstructorParameters<typeof BaseballScreen>[0], 
       ...(online ? { send: (m) => net.send({ t: 'bb', ...m }) } : {}),
     },
     bbUiRoot,
+    stadium,
   );
   input.reset();
   input.takePressed();
@@ -633,6 +636,22 @@ function showBaseballResult(g: Baseball, mySlot: number, online = false): void {
   const hits = mine.filter((r) => r === 'single' || r === 'double' || r === 'triple' || r === 'homer').length;
   const hr = mine.filter((r) => r === 'homer').length;
   const ab = mine.filter((r) => r !== 'walk' && r !== 'hbp').length;
+  const ks = g.log.filter(([, r, p]) => p === mySlot && r === 'strikeout').length;
+  // 野球の成績を残す（称号用）。勝ったチームの人にはコイン
+  let coins = 0;
+  if (me) {
+    const st = (progress.bb ??= { games: 0, wins: 0, hits: 0, hr: 0, ks: 0 });
+    st.games++;
+    st.hits += hits;
+    st.hr += hr;
+    st.ks += ks;
+    if (w >= 0 && w === myTeam) {
+      st.wins++;
+      coins = recordBaseballWin(wallet);
+      saveWallet(wallet);
+    }
+    saveProgress(progress);
+  }
   // チームの名前：1人ならその人の名前、2人以上なら「あなたのチーム」「相手チーム」
   const names = [0, 1].map((t) => {
     const ps = g.teamPlayers(t);
@@ -650,7 +669,8 @@ function showBaseballResult(g: Baseball, mySlot: number, online = false): void {
       <h3>${title}</h3>
       <div class="modal-body">
         <table class="bb-line"><tr><th></th>${head}<th>計</th></tr>${row(0)}${row(1)}</table>
-        ${me ? `<p class="bb-mine">あなたの成績：${ab}打数 ${hits}安打${hr ? `（ホームラン ${hr}本）` : ''}</p>` : ''}
+        ${me ? `<p class="bb-mine">あなたの成績：${ab}打数 ${hits}安打${hr ? `（ホームラン ${hr}本）` : ''}${ks ? `・${ks}奪三振` : ''}</p>` : ''}
+        ${coins > 0 ? `<p class="bb-coins">勝利 +${coins} コイン</p>` : me && w >= 0 && w === myTeam ? '<p class="bb-coins">今日の勝利コインは上限に達しています</p>' : ''}
       </div>
       ${
         online
@@ -685,7 +705,7 @@ function showBaseballResult(g: Baseball, mySlot: number, online = false): void {
   });
   el.querySelector('[data-again]')!.addEventListener('click', () => {
     el.remove();
-    if (bbLast) startBaseball(bbLast.me, bbLast.cpus, bbLast.innings, bbLast.first);
+    if (bbLast) startBaseball(bbLast.me, bbLast.cpus, bbLast.innings, bbLast.first, bbLast.stadium);
   });
 }
 
@@ -2028,7 +2048,7 @@ const MODE_INFO: Record<MatchRules['mode'], { name: string; desc: string; player
   ball: { name: '玉入れ', desc: '赤・青の2チームで、ボールを相手のかごに真上から投げ入れる（かごのふちに当たるとはね返る）。床の「2点」の線より遠くから入れると2点。アイテムは出ない。攻撃はできない。ボールに触れると拾う。「投げる」を押したまま引っ張って狙い、離すと投げる（薄い線が道筋）。引っ張らずに単押しすると、後ろにいる味方へパス。時間切れで同点なら、1点入るまで延長（最長60秒、入らなければ引き分け）。「奪う」で近くの相手からボールを奪える。「構える」の間は奪われない。キャラごとに投げる力・足の速さ・奪う力・ジャンプ力がちがう。チームはタップで選ぶ', players: '2人・4人' },
   crown: { name: '王冠うばい', desc: '最初に相手を倒した人が王冠を手に入れ、持っている間だけ時間がたまる。持っている人に攻撃を当て続け、合計20%のダメージで奪える（王冠の上に残りの耐久が出る）。決めた時間だけ持つか、時間切れで一番長く持っていた人の勝ち', players: '3〜4人' },
   vault: { name: '金塊どろぼう', desc: '赤・青の2チームで、相手の金庫から金塊を盗んで自分の金庫に運び込む。相手の金庫の扉を攻撃すると開く（数秒で閉まる）。開いた金庫に触れると金塊を持ち出せる。持っている間は足が遅く、攻撃・ガードができない。攻撃を受けると落とす。落ちた金塊は、相手が触ると拾い、持ち主のチームが触ると金庫に戻る。先に決めた本数を運び込むか、時間切れで多く運んだチームの勝ち（同点なら1本入るまで延長）。チームはタップで選ぶ', players: '2人・4人' },
-  baseball: { name: '野球', desc: 'CPUと1対1の野球。投げる：持ち球から球種を選び（キャラごとに持ち球と★得意球がちがう）、スティックで狙いを決めて A で投げる。打つ：画面をなぞってバットを動かし、指を離すと振る。キャラごとの固有技は、投げる固有球・打つ固有技それぞれ1試合2回まで使える。3アウトで攻守交代。決めたイニングが終わって点の多いほうの勝ち', players: 'CPU戦は1〜3人ずつ・オンラインは赤と青のチーム' },
+  baseball: { name: '野球', desc: '2チームに分かれて戦う野球（CPU戦は1チーム1〜3人で、足りない守備はCPU。オンラインは赤・青のチーム）。チームが2人以上なら、ピッチャーはイニングごとに交代。投げる：持ち球から球種を選び（キャラごとに持ち球と★得意球がちがう）、スティックで狙いを決めて A で投げる。打つ：画面をなぞってバットを動かし、指を離すと振る。キャラごとの固有技は、投げる固有球・打つ固有技それぞれ1試合2回まで使える。打ったあとの守備と走塁は自動。3アウトで攻守交代。決めたイニングが終わって点の多いほうの勝ち。勝ったチームの人はコイン+30', players: 'CPU戦は1〜3人ずつ・オンラインは赤と青のチーム' },
   bounty: { name: '賞金首', desc: '撃墜で1点、自分で落ちると1点減る。点が一番多い人（2点以上）は賞金首になり、倒すと3点。時間切れで点が一番多い人の勝ち', players: '3人以上（3人でも楽しめる）' },
   coins: { name: 'コイン集め', desc: '降ってくるコインを拾う。攻撃を受けるとコインを落とし、撃墜されると半分ばらまく。時間切れで一番多く持っている人の勝ち', players: '3人以上（3人でも楽しめる）' },
 };
@@ -2636,6 +2656,7 @@ function showLocalRules(): void {
           root.querySelectorAll('[data-stadium]').forEach((x) => x.classList.toggle('on', x === el));
           sfx.click();
           settings.stadiumId = el.dataset.stadium!;
+          rules.bbStadium = settings.stadiumId === 'night' ? 'night' : 'day';
         }),
       );
       bindSeg(root, 'cpu', (v) => {
@@ -5260,7 +5281,7 @@ function showLobby(): void {
   const cpuOpts = Array.from({ length: maxCpu + 1 }, (_, i) => [i, String(i)] as [number, string]);
   const hostControls = isHost
     ? `${ruleTabs(lobbyTab, [['stage', '<span data-hide="baseball">ステージ</span><span data-show="baseball">スタジアム</span>'], ...LOBBY_TABS.slice(1)])}
-      <div data-pane="stage"><div data-hide="baseball">${stageCards(l.stageId)}</div><div data-show="baseball">${stadiumCards(undefined)}</div></div>
+      <div data-pane="stage"><div data-hide="baseball">${stageCards(l.stageId)}</div><div data-show="baseball">${stadiumCards(l.rules.bbStadium)}</div></div>
       <div data-pane="fmt"><div class="setup-grid wide">
         <div class="opt opt-wide" data-show="baseball"><span class="muted">野球は赤・青の2チームで戦います（トーナメントにはできません）。自分の枠をタップするとチームを変えられます</span></div>
         <div class="opt opt-wide" data-hide="baseball">試合の進め方 ${seg('fmt', [['all', '全員で'], ['tour', 'トーナメント']], tourOn ? 'tour' : 'all')}</div>
@@ -5278,7 +5299,7 @@ function showLobby(): void {
         ${cpus.length ? `<div class="opt opt-wide"><div class="opt-label">CPUのキャラ（タップで変える）</div>${cpus.map((p, i) => `<button type="button" class="cpu-chip ${p.charId === RANDOM_CHAR ? 'rnd' : ''}" data-lcpu="${i}"><small>CPU${i + 1}</small>${p.charId === RANDOM_CHAR ? `${diceMark()}おまかせ` : esc(getCharacter(p.charId).name)}</button>`).join('')}</div>` : ''}
       </div></div>`
     : l.rules.mode === 'baseball'
-      ? `<p class="help">スタジアム：${STADIUMS[0].name} ／ ルール：${ruleText(l.rules)}（赤・青の2チーム）<br/>★のホストが開始するのを待っています…<br/>自分の枠をタップするとチームを変えられます。</p>`
+      ? `<p class="help">スタジアム：${(STADIUMS.find((x) => x.id === l.rules.bbStadium) ?? STADIUMS[0]).name} ／ ルール：${ruleText(l.rules)}（赤・青の2チーム）<br/>★のホストが開始するのを待っています…<br/>自分の枠をタップするとチームを変えられます。</p>`
       : `<p class="help">${tourOn ? `<b>トーナメント</b>（1対1の勝ち抜き戦・3位決定戦${l.tourThird !== false ? 'あり' : 'なし'}） ／ ` : ''}ステージ：${l.stageId === RANDOM_STAGE ? 'おまかせ（毎試合ランダム）' : getStage(l.stageId).name} ／ ルール：${ruleText(l.rules)}${l.rules.mode === 'ball' ? '' : ` ／ アイテム${l.rules.items ? 'あり' : 'なし'}`} ／ ギミック${l.rules.gimmicks ? 'あり' : 'なし'}${tourOn ? ` ／ 乱入アイテム${l.dropOn !== false ? 'あり' : 'なし'}` : ''}<br/>★のホストが開始するのを待っています…${l.rules.teams ? '<br/>自分の枠をタップするとチームを変えられます。' : ''}</p>`;
   const teamCount = new Set(l.players.map((p) => (isTwoTeam(l.rules.mode) ? (p.team ?? 0) % 2 : p.team ?? 0))).size;
   // 準備OK：人（CPU以外）のうち押している数。全員そろうとホストの開始ボタンが光る
@@ -5443,6 +5464,15 @@ function showLobby(): void {
           stageId = v;
           push();
         });
+        // 野球のスタジアム（ルールといっしょに送る）
+        root.querySelectorAll<HTMLElement>('[data-stadium]').forEach((el) =>
+          el.addEventListener('click', () => {
+            root.querySelectorAll('[data-stadium]').forEach((x) => x.classList.toggle('on', x === el));
+            sfx.click();
+            rules.bbStadium = el.dataset.stadium === 'night' ? 'night' : 'day';
+            push();
+          }),
+        );
         bindRules(root, rules, push);
         root.querySelector('#start')?.addEventListener('click', () => net.start());
       }
@@ -5510,8 +5540,8 @@ requestAnimationFrame(loop);
     return net;
   },
   /** 確認用：野球（CPUと1対1）を始める */
-  startBaseball(me: MatchSetup['players'][number], cpu: MatchSetup['players'][number] | MatchSetup['players'][number][], innings: number, first?: MatchRules['bbFirst']) {
-    startBaseball(me, Array.isArray(cpu) ? cpu : [cpu], innings, first);
+  startBaseball(me: MatchSetup['players'][number], cpu: MatchSetup['players'][number] | MatchSetup['players'][number][], innings: number, first?: MatchRules['bbFirst'], stadium?: string) {
+    startBaseball(me, Array.isArray(cpu) ? cpu : [cpu], innings, first, stadium);
   },
   get baseball() {
     return bbScreen;
