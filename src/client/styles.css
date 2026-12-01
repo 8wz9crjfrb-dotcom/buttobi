@@ -6529,6 +6529,127 @@ table.rec td:first-child {
   text-align: center;
   white-space: nowrap;
 }
+/* 野球：固有技のカットイン（映画のような上下の帯・キャラの顔・光る技の名前） */
+.bb-cutin {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  visibility: hidden;
+  z-index: 5;
+  overflow: hidden;
+}
+.bb-cutin.show {
+  visibility: visible;
+  animation: bb-cutin-out 1.1s linear forwards;
+}
+.bb-cutin .bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 18%;
+  background: #05060c;
+}
+.bb-cutin .bar.top {
+  top: 0;
+  transform: translateY(-100%);
+}
+.bb-cutin .bar.bot {
+  bottom: 0;
+  transform: translateY(100%);
+}
+.bb-cutin.show .bar {
+  animation: bb-cutin-bar 0.18s ease-out forwards;
+}
+.bb-cutin .face {
+  position: absolute;
+  left: 0;
+  top: 18%;
+  bottom: 18%;
+  width: 52%;
+  background: no-repeat 40% 30% / auto 130%;
+  -webkit-mask-image: linear-gradient(90deg, #000 60%, transparent);
+  mask-image: linear-gradient(90deg, #000 60%, transparent);
+  transform: translateX(-30%);
+  opacity: 0;
+}
+.bb-cutin.show .face {
+  animation: bb-cutin-face 0.3s 0.05s ease-out forwards;
+}
+.bb-cutin .glow {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 18%;
+  bottom: 18%;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--tc) 30%, transparent) 0%, color-mix(in srgb, var(--tc) 80%, #05060c) 60%);
+  z-index: -1;
+}
+.bb-cutin .txt {
+  position: absolute;
+  right: 5%;
+  top: 30%;
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  transform: translateX(20%);
+  opacity: 0;
+}
+.bb-cutin.show .txt {
+  animation: bb-cutin-txt 0.3s 0.12s ease-out forwards;
+}
+.bb-cutin .lab {
+  color: #cfe0ff;
+  font-weight: 900;
+  font-size: 16px;
+  letter-spacing: 0.3em;
+}
+.bb-cutin .nm {
+  color: #fff;
+  font-weight: 900;
+  font-size: clamp(30px, 9vh, 64px);
+  text-shadow: 0 0 18px var(--tc), 0 0 4px #fff;
+  white-space: nowrap;
+}
+.bb-cutin .ds {
+  color: #e8eeff;
+  font-weight: 700;
+  font-size: 14px;
+}
+.bb-cutin .who {
+  position: absolute;
+  left: calc(20px + var(--safe-l, 0px));
+  bottom: 5%;
+  color: #fff;
+  font-weight: 800;
+  font-size: 14px;
+}
+@keyframes bb-cutin-bar {
+  to {
+    transform: none;
+  }
+}
+@keyframes bb-cutin-face {
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes bb-cutin-txt {
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes bb-cutin-out {
+  0%,
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
 /* 野球：打席に入るときの、打者と投手の紹介（この試合の成績）。右上のカウントの下に、ボタンと重ならないように */
 .bb-intro {
   position: absolute;

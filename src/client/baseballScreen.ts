@@ -294,6 +294,7 @@ export class BaseballScreen {
       <div class="bb-flash"></div>
       <div class="bb-msg"></div>
       <div class="bb-intro"></div>
+      <div class="bb-cutin"><i class="bar top"></i><i class="bar bot"></i><div class="face"></div><div class="glow"></div><div class="txt"><span class="lab"></span><b class="nm"></b><span class="ds"></span></div><div class="who"></div></div>
       <div class="bb-help"></div>`;
     uiRoot.appendChild(this.ui);
     // 球種のボタン（投げる番のときだけ出す）
@@ -633,9 +634,8 @@ export class BaseballScreen {
         break;
       }
       case 'skill': {
-        const who = e.slot === this.mySlot ? '' : '相手：';
-        say(`${who}${e.bat ? '固有' : '固有球'}「${e.name}」<small>${e.desc}</small>`, 'skill');
-        this.msgT = 2.2;
+        // 固有技のカットイン（映画のような上下の帯・キャラの顔・技の名前）
+        this.showCutin(e.slot, e.bat, e.name, e.desc);
         this.hooks.sound('cheer');
         break;
       }
@@ -726,6 +726,72 @@ export class BaseballScreen {
         tb.g.rotation.set(Math.PI / 2, tb.g.rotation.z, 0.3);
       }
     }
+  }
+
+  /** 固有技のカットイン（約1.1秒。そのあいだ試合は待つ） */
+  private cutinTimer = 0;
+  private showCutin(slot: number, bat: boolean, name: string, desc: string): void {
+    const g = this.game;
+    const p = g.setup.players.find((x) => x.slot === slot);
+    if (!p) return;
+    const team = this.teamColor(p.team % 2);
+    const el = this.ui.querySelector<HTMLElement>('.bb-cutin')!;
+    el.style.setProperty('--tc', '#' + TEAM_COLORS[team].toString(16).padStart(6, '0'));
+    el.querySelector<HTMLElement>('.face')!.style.backgroundImage = `url(${this.portrait(p.charId, team)})`;
+    el.querySelector('.lab')!.textContent = bat ? '固有技' : '固有球';
+    el.querySelector('.nm')!.textContent = name;
+    el.querySelector('.ds')!.textContent = desc;
+    el.querySelector('.who')!.textContent = `${bat ? '打者' : '投手'} ${p.name}（${getCharacter(p.charId).name}）`;
+    el.classList.remove('show');
+    void el.offsetWidth;
+    el.classList.add('show');
+    window.clearTimeout(this.cutinTimer);
+    this.cutinTimer = window.setTimeout(() => el.classList.remove('show'), (BB.cutinT / 60) * 1000);
+  }
+  /** カットイン用の顔の絵（キャラとチームごとに1回だけ作る。小さな別の描画で作って、画像にしておく） */
+  private portraits = new Map<string, string>();
+  private portraitR: THREE.WebGLRenderer | null = null;
+  private portrait(charId: string, team: number): string {
+    const key = `${charId}:${team}`;
+    const hit = this.portraits.get(key);
+    if (hit) return hit;
+    let url = '';
+    try {
+      if (!this.portraitR) {
+        this.portraitR = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+        this.portraitR.setPixelRatio(1);
+        this.portraitR.setSize(360, 300, false);
+        this.portraitR.outputColorSpace = THREE.SRGBColorSpace;
+      }
+      const sc = new THREE.Scene();
+      sc.add(new THREE.HemisphereLight(0xffffff, 0x556070, 1.7));
+      const l = new THREE.DirectionalLight(0xffffff, 1.6);
+      l.position.set(2, 4, 5);
+      sc.add(l);
+      const m = uniformModel(charId, team);
+      m.showMarker = false;
+      m.previewTurn = 0.3;
+      m.bb = { kind: 'stand', t: 0, lefty: false, gear: 'field' };
+      const v: ViewFighter = {
+        slot: 0, x: 0, y: 0, facing: 1, state: 'idle', stateTime: 0, move: null, moveFrame: 0,
+        damage: 0, stocks: 1, invuln: false, shield: 1, charge: 0, kos: 0, falls: 0, out: false, poison: false, fx: 0,
+      };
+      for (let i = 0; i < 40; i++) m.update(v, getCharacter(charId), i / 60, 1 / 60);
+      m.root.position.set(0, 0, 0);
+      sc.add(m.root);
+      const s = getCharacter(charId).scale;
+      const cam = new THREE.PerspectiveCamera(30, 360 / 300, 0.1, 50);
+      cam.position.set(0.25 * s, 1.55 * s, 2.6 * s);
+      cam.lookAt(0, 1.4 * s, 0);
+      this.portraitR.render(sc, cam);
+      url = this.portraitR.domElement.toDataURL('image/png');
+      sc.remove(m.root);
+      m.dispose();
+    } catch {
+      url = '';
+    }
+    this.portraits.set(key, url);
+    return url;
   }
 
   /** 試合終了のときの MVP（大型ビジョンに出す） */
@@ -1610,6 +1676,10 @@ export class BaseballScreen {
   }
 
   dispose(): void {
+    window.clearTimeout(this.cutinTimer);
+    this.portraitR?.dispose();
+    this.portraitR?.forceContextLoss();
+    this.portraitR = null;
     this.updateTossBat(null, 0);
     this.stadium.dispose();
     for (const m of this.models.values()) {

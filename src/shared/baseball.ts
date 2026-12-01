@@ -219,6 +219,8 @@ export const BB = {
   zoneHideLead: 6,
   /** 投球モーション：A を押してから球が手を離れるまで（フレーム） */
   windup: 40,
+  /** 固有技のカットインを見せる間（フレーム）。固有球は投球モーションの前に、打者の固有技は投げられるまでの間に待つ */
+  cutinT: 66,
   /** 固有技を使える回数（1試合・投げる固有球と打つ固有技それぞれ） */
   skillUses: 2,
   /** 得意球：変化球は曲がりがこの倍、ストレートは速さがこの倍 */
@@ -488,6 +490,8 @@ export class Baseball {
     this.spendSkill(slot, 'bat');
     this.batSkill = bs;
     this.events.push({ k: 'skill', slot, bat: true, name: BAT_SKILLS[bs].name, desc: BAT_SKILLS[bs].desc });
+    // カットインの間は、ピッチャーは投げられない
+    this.holdT = BB.cutinT;
     if (bs === 'steal') {
       // 走者が全員1つ進む（3塁の人はかえって1点）
       const b = this.bases;
@@ -590,6 +594,8 @@ export class Baseball {
   private swingReq = -1;
   /** オンライン：ピッチャーが投げると知らせてきた／遠くのバッターが見送ったと知らせてきた */
   private throwReq = -1;
+  /** 打者の固有技のカットイン中（フレーム）：その間は投げられない */
+  holdT = 0;
   private takeReq = -1;
   /** オンライン：画面の前にいる人（振る・見送るを知らせてくるので、それまで判定を待つ） */
   remote = new Set<number>();
@@ -731,6 +737,11 @@ export class Baseball {
         break;
       case 'aim': {
         moveCursor(this.aim, this.aimV, pi);
+        // 打者の固有技のカットイン中は投げられない（押した分は、終わってから投げる）
+        if (this.holdT > 0) {
+          this.holdT--;
+          break;
+        }
         const a = this.pressed(pit.slot, pi, BTN_A);
         const b = this.pressed(pit.slot, pi, BTN_B);
         // ピッチャー：狙いを動かし、A で選んだ球種を投げる（B で球種を順に切りかえ。画面のボタンでも選べる）
@@ -817,6 +828,8 @@ export class Baseball {
       ps = rep.ps;
       this.events.push({ k: 'skill', slot: pit.slot, bat: false, name: PITCH_SKILLS[ps].name, desc: PITCH_SKILLS[ps].desc });
     }
+    // カットインを見せる（ハッキングで消されても、使ったことは見せる）
+    const cutin = !!ps;
     this.choiceSkill = false;
     const hacked = this.batSkill === 'hack';
     if (hacked) ps = null;
@@ -898,7 +911,8 @@ export class Baseball {
     this.pitchNo++;
     this.play = null;
     this.phase = 'pitch';
-    this.windup = BB.windup;
+    // 固有球：カットインを見せてから投球モーションに入る
+    this.windup = BB.windup + (cutin ? BB.cutinT : 0);
     this.events.push({ k: 'windup' });
   }
 
@@ -1508,7 +1522,12 @@ function computePlayInner(id: number, h0: HitInit, bases: boolean[], runners: nu
   }
   // いちばん早く球に届く守備（キャッチャーは守らない）。空中の球は低くなってから、転がる球は低い所で捕る
   let best = -1;
+  let bestD = Infinity;
   let tf = -1;
+  // 高く上がったフライ（頂点が7m以上）：内野も後ろへ9mまで下がって追い、届く範囲の限りもない（落ちてくるまでの時間で決まる）。ピッチャーはマウンドのまわりだけ
+  let apex = 0;
+  for (let t = 1; t < Math.min(n, land); t++) apex = Math.max(apex, at(t).y);
+  const popUp = apex >= 7;
   for (let t = 1; t < n && best < 0; t++) {
     const b = at(t);
     const air = t < land;
@@ -1521,15 +1540,19 @@ function computePlayInner(id: number, h0: HitInit, bases: boolean[], runners: nu
       const fp = FIELD_POS[f];
       // 内野（ピッチャーも）は、自分より後ろに抜けた球は追わない（外野にまかせる）。届く範囲にも限りがある（ピッチャーは投げたあとなので狭い）
       const infield = f <= 5;
-      if (infield && Math.hypot(b.x, b.z) > Math.hypot(fp.x, fp.z) + 2.5 && bv > 6) continue;
+      const pop = popUp && air;
+      if (infield && Math.hypot(b.x, b.z) > Math.hypot(fp.x, fp.z) + (pop ? 9 : 2.5) && bv > 6) continue;
       const react = f === 0 ? BB.fieldReact + 10 : BB.fieldReact;
       // 速い打球は届く範囲に限りがある（止まりかけの球なら、だれでも走っていける）
-      const cap = bv > 3 ? (f === 0 ? 2.2 : infield ? 6 : 99) : 99;
+      // ピッチャーはフライでもマウンドのまわりだけ（ほかの内野にまかせる）
+      const cap = f === 0 && pop ? 3 : bv > 3 && !pop ? (f === 0 ? 2.2 : infield ? 6 : 99) : 99;
       const reach = Math.min(cap, (BB.fieldRun * Math.max(0, t - react)) / 60 + BB.catchR);
-      if (Math.hypot(b.x - fp.x, b.z - fp.z) <= reach) {
+      // 同じ瞬間に何人も届くときは、球にいちばん近い人が捕る（一覧の順番で決めない）
+      const dist = Math.hypot(b.x - fp.x, b.z - fp.z);
+      if (dist <= reach && (best < 0 || dist < bestD)) {
         best = f;
+        bestD = dist;
         tf = t;
-        break;
       }
     }
   }
