@@ -1,5 +1,5 @@
 // 野球（CPUと1対1）の計算が意図どおりに動くかを確かめる
-import { Baseball, BBCpu, BB, zoneOut, hitsBatter, bbRep, pitchShift, bbStats, ballPath, computePlay, FIELD_POS, type HitInit, type BBSetup, type PitchKind } from '../src/shared/baseball';
+import { Baseball, BBCpu, BB, zoneOut, hitsBatter, bbRep, pitchShift, bbStats, ballPath, computePlay, bbRunK, FIELD_POS, type HitInit, type BBSetup, type PitchKind } from '../src/shared/baseball';
 import { BTN_A, type InputState } from '../src/shared/types';
 
 let fail = 0;
@@ -542,6 +542,17 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8, skill = false) => {
   };
   const pl = computePlay(9, hit(20, -4, -38), [false, false, false], [-1, -1, -1], 0, false, 0);
   check('ファーストが1塁の近くで捕ったら、自分で1塁を踏んでアウト', pl.result === 'groundout' && FIELD_POS[pl.f].id === '1B' && pl.selfTag === true, `${pl.result} ${FIELD_POS[pl.f]?.id} 自分で踏む ${pl.selfTag}`);
+}
+
+// ---- 走力：キャラごとに走る速さがちがい、速い人ほど早く塁に着く
+{
+  check('走力：配達員（走力5）はガチャ廃人（走力1）より速い', bbRunK('courier') > 1 && bbRunK('gacha') < 1 && bbRunK('guard') === 1);
+  const h: HitInit = { x: 0, y: 0.8, z: 0.3, vx: 0, vy: 30 * Math.sin(0.5), vz: 30 * Math.cos(0.5), spray: 0, launch: 28 };
+  const fast = computePlay(1, h, [false, false, false], [-1, -1, -1], 7, false, 0, () => bbRunK('courier'));
+  const slow = computePlay(1, h, [false, false, false], [-1, -1, -1], 7, false, 0, () => bbRunK('gacha'));
+  const vf = fast.runners.find((r) => r.from < 0)?.v ?? 0;
+  const vs = slow.runners.find((r) => r.from < 0)?.v ?? 0;
+  check('走力：走る人の速さがプレーに入る（画面もこの速さで走る）', vf > vs && Math.abs(vf / vs - 1.12 / 0.88) < 1e-6, `${vf.toFixed(2)} / ${vs.toFixed(2)} m/秒`);
 }
 
 void N;

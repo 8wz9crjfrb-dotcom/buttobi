@@ -108,7 +108,19 @@ function unlockAudio(): void {
   sfx.unlock();
   music.attach(sfx.ctx);
 }
-document.addEventListener('pointerdown', unlockAudio, { capture: true });
+// iPhone は指を離したとき（touchend）でないと音を出せない版があるので、いろいろな操作で試す。キー・ゲームパッドだけの操作でも鳴るように
+for (const ev of ['pointerdown', 'touchend', 'click', 'keydown'] as const) document.addEventListener(ev, unlockAudio, { capture: true });
+// iPhone のマナーモード（消音スイッチ）でも、ゲームの音は鳴らす（対応しているブラウザだけ）
+try {
+  const nav = navigator as unknown as { audioSession?: { type: string } };
+  if (nav.audioSession) nav.audioSession.type = 'playback';
+} catch {
+  /* 対応していないときは何もしない */
+}
+// ほかのアプリから戻ってきたら、音をもう一度出せるようにする（だめなら次のタップで）
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && sfx.ctx && sfx.ctx.state !== 'running') void sfx.ctx.resume().catch(() => undefined);
+});
 
 const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -560,7 +572,7 @@ function showBaseballPause(): void {
   );
 }
 
-/** 野球の性能（球速・変化・制球・ミート・パワー）・持ち球・固有技 */
+/** 野球の性能（球速・変化・制球・ミート・パワー・走力）・持ち球・固有技 */
 function bbStatsHtml(charId: string): string {
   const st = bbStats(charId);
   const r = bbRep(charId);
@@ -568,7 +580,7 @@ function bbStatsHtml(charId: string): string {
   const pitches = r.pitches.map((k) => `${r.fav === k ? '<b class="bb-fav">★' : ''}${PITCH_NAMES[k]}${r.fav === k ? '</b>' : ''}`).join('・');
   return `<div class="ball-stats bb-stats"><span class="tag">野球の性能</span><span class="bs-row"><b>${handText(charId)}</b></span>
       <span class="bs-row">球速${dots(st.speed)}</span><span class="bs-row">変化${dots(st.brk)}</span><span class="bs-row">制球${dots(st.control)}</span>
-      <span class="bs-row">ミート${dots(st.meet)}</span><span class="bs-row">パワー${dots(st.power)}</span></div>
+      <span class="bs-row">ミート${dots(st.meet)}</span><span class="bs-row">パワー${dots(st.power)}</span><span class="bs-row">走力${dots(st.run)}</span></div>
     <div class="bb-reps">
       <div><span class="tag">持ち球</span>${pitches}<small>（★得意球）</small></div>
       <div><span class="tag">固有球</span><b>${PITCH_SKILLS[r.ps].name}</b>：${PITCH_SKILLS[r.ps].desc}</div>

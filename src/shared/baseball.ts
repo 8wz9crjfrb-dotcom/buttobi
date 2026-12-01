@@ -20,23 +20,30 @@ export interface BBStats {
   meet: number;
   /** パワー（打球の速さ） */
   power: number;
+  /** 走力（塁を走る速さ） */
+  run: number;
 }
 
 export const BB_STATS: Record<string, BBStats> = {
-  guard: { speed: 3, brk: 2, control: 4, meet: 3, power: 4 },
-  hacker: { speed: 2, brk: 5, control: 4, meet: 4, power: 2 },
-  thief: { speed: 3, brk: 3, control: 3, meet: 5, power: 2 },
-  streamer: { speed: 4, brk: 3, control: 2, meet: 3, power: 4 },
-  dopa: { speed: 4, brk: 4, control: 1, meet: 3, power: 3 },
-  gacha: { speed: 3, brk: 4, control: 2, meet: 2, power: 5 },
-  courier: { speed: 5, brk: 2, control: 3, meet: 4, power: 2 },
-  ai: { speed: 3, brk: 4, control: 5, meet: 3, power: 3 },
-  trainer: { speed: 5, brk: 1, control: 2, meet: 2, power: 5 },
-  threeb: { speed: 3, brk: 3, control: 3, meet: 4, power: 3 },
-  menhera: { speed: 2, brk: 5, control: 3, meet: 3, power: 3 },
+  guard: { speed: 3, brk: 2, control: 4, meet: 3, power: 4, run: 3 },
+  hacker: { speed: 2, brk: 5, control: 4, meet: 4, power: 2, run: 2 },
+  thief: { speed: 3, brk: 3, control: 3, meet: 5, power: 2, run: 5 },
+  streamer: { speed: 4, brk: 3, control: 2, meet: 3, power: 4, run: 3 },
+  dopa: { speed: 4, brk: 4, control: 1, meet: 3, power: 3, run: 4 },
+  gacha: { speed: 3, brk: 4, control: 2, meet: 2, power: 5, run: 1 },
+  courier: { speed: 5, brk: 2, control: 3, meet: 4, power: 2, run: 5 },
+  ai: { speed: 3, brk: 4, control: 5, meet: 3, power: 3, run: 3 },
+  trainer: { speed: 5, brk: 1, control: 2, meet: 2, power: 5, run: 4 },
+  threeb: { speed: 3, brk: 3, control: 3, meet: 4, power: 3, run: 3 },
+  menhera: { speed: 2, brk: 5, control: 3, meet: 3, power: 3, run: 2 },
 };
 export function bbStats(charId: string): BBStats {
-  return BB_STATS[charId] ?? { speed: 3, brk: 3, control: 3, meet: 3, power: 3 };
+  return BB_STATS[charId] ?? { speed: 3, brk: 3, control: 3, meet: 3, power: 3, run: 3 };
+}
+
+/** 走力（1〜5）による走る速さの倍率：3 がふつう、1つちがうごとに 6% */
+export function bbRunK(charId: string): number {
+  return 1 + (bbStats(charId).run - 3) * 0.06;
 }
 
 /** 固有技（ピッチャー） */
@@ -457,6 +464,7 @@ export class Baseball {
     this.phase = 'ready';
     // 次の球：バットの位置はまん中に戻す
     this.resetCursor();
+    this.fixChoice();
     this.timer = BB.readyT;
     this.batSkill = null;
     this.choiceSkill = this.choiceSkill && this.skillsLeft(this.pitcher.slot, 'pitch') > 0;
@@ -595,6 +603,11 @@ export class Baseball {
       this.choice = choice;
       this.choiceSkill = choiceSkill && this.skillsLeft(mySlot, 'pitch') > 0;
     }
+    this.fixChoice();
+  }
+  /** 選んでいる球種が今のピッチャーの持ち球でなければ（ピッチャーが代わったときなど）ストレートにする */
+  private fixChoice(): void {
+    if (!bbRep(this.pitcher.charId).pitches.includes(this.choice)) this.choice = 'straight';
   }
   /** 端末の表示用コピーを1フレーム進める（判定や結果はサーバーが決めるので、ここでは決めない）。my = 自分の操作 */
   stepMirror(mySlot: number, my: InputState): void {
@@ -914,7 +927,7 @@ export class Baseball {
   /** 打球からプレーを決めて、打球の画面にする */
   beginPlay(h: HitInit): void {
     const h0: HitInit = { x: h.x, y: h.y, z: h.z, vx: h.vx, vy: h.vy, vz: h.vz, spray: h.spray, launch: h.launch };
-    this.play = computePlay(++this.playNo, h0, this.bases, this.runners, this.batter.slot, this.batSkill === 'dash', this.outs);
+    this.play = computePlay(++this.playNo, h0, this.bases, this.runners, this.batter.slot, this.batSkill === 'dash', this.outs, (slot) => bbRunK(this.setup.players.find((p) => p.slot === slot)?.charId ?? ''));
     this.playT = 0;
     this.phase = 'hit';
     this.timer = 0;
@@ -1313,7 +1326,7 @@ export interface BBPlay {
   end: number;
   result: BBResult | 'foul';
   /** 走者（打った人は from = -1）：どの塁からどの塁まで走るか（3 = ホーム）、out = 送球でアウト */
-  runners: { slot: number; from: number; to: number; out?: boolean; start?: number }[];
+  runners: { slot: number; from: number; to: number; out?: boolean; start?: number; v?: number }[];
   /** 打った人以外がアウトになったとき（「2塁でアウト」など） */
   note?: string;
   /** 送球せず、捕った人が自分で塁を踏む */
@@ -1397,7 +1410,13 @@ export function ballPath(h: HitInit, frames = 600): { p: number[]; land: number;
  * 打球から、守備（だれがいつどこで捕るか）・送球・走塁・結果を決める。
  * bases・runners = 打つ前の塁の状態、batterSlot = 打った人、dash = 「快足」（走るのが速い）
  */
-export function computePlay(id: number, h0: HitInit, bases: boolean[], runners: number[], batterSlot: number, dash: boolean, outs = 0): BBPlay {
+export function computePlay(id: number, h0: HitInit, bases: boolean[], runners: number[], batterSlot: number, dash: boolean, outs = 0, runK: (slot: number) => number = () => 1): BBPlay {
+  const play = computePlayInner(id, h0, bases, runners, batterSlot, dash, outs, runK);
+  // 走る人ごとの速さ（m/秒）。画面で走る姿もこの速さで動かす
+  for (const r of play.runners) r.v = BB.runV * (dash ? 1.25 : 1) * runK(r.slot);
+  return play;
+}
+function computePlayInner(id: number, h0: HitInit, bases: boolean[], runners: number[], batterSlot: number, dash: boolean, outs: number, runK: (slot: number) => number): BBPlay {
   const { p, land, homer } = ballPath(h0);
   const n = p.length / 3;
   const at = (t: number) => {
@@ -1406,8 +1425,9 @@ export function computePlay(id: number, h0: HitInit, bases: boolean[], runners: 
   };
   const play: BBPlay = { id, h0, kind: 'homer', f: -1, tf: 0, fx: 0, fz: 0, throwTo: -1, throwAt: 0, throwArrive: 0, bases: 0, end: 0, result: 'single', runners: [] };
   const foul = Math.abs(h0.spray) > BB.foulDeg || h0.vz <= 0;
-  const runV = BB.runV * (dash ? 1.25 : 1);
-  const tRun = (k: number) => BB.runStart + (60 * BB.basePath * k) / runV;
+  // 走る速さは人ごと（走力）。from = -1 は打った人、0〜2 はその塁にいた人
+  const vOf = (from: number) => BB.runV * (dash ? 1.25 : 1) * runK(from < 0 ? batterSlot : (runners[from] ?? -1));
+  const tRun = (k: number) => BB.runStart + (60 * BB.basePath * k) / vOf(-1);
   // 塁にいる人が n 塁進むとき（ヒットでは2塁の人がかえり、ツーベースでは1塁の人もかえる）
   const moveRunners = (k: number) => {
     for (let i = 2; i >= 0; i--) {
@@ -1497,7 +1517,7 @@ export function computePlay(id: number, h0: HitInit, bases: boolean[], runners: 
     // タッチアップ：アウトが2つ未満なら、3塁・2塁の走者は捕ったあとに次の塁をねらう（際どくなければ）
     if (outs + 1 < BB.outsPerHalf) {
       const start = tf + 3;
-      const arriveT = (from: number) => start + (60 * BB.basePath) / runV;
+      const arriveT = (from: number) => start + (60 * BB.basePath) / vOf(from);
       let lead: (typeof play.runners)[number] | null = null;
       for (const i of [2, 1]) {
         if (!bases[i] || (i === 1 && bases[2])) continue;
@@ -1527,7 +1547,7 @@ export function computePlay(id: number, h0: HitInit, bases: boolean[], runners: 
     while (k < 4 && tRun(k + 1) + BB.safeMargin < tThrow(Math.min(3, k))) k++;
   }
   // 走る人が塁に着く時刻（塁にいた人は打った人より少し早く走り出す）
-  const arrive = (from: number, to: number) => (from < 0 ? BB.runStart : BB.runStart - 8) + (60 * BB.basePath * (to - from)) / runV;
+  const arrive = (from: number, to: number) => (from < 0 ? BB.runStart : BB.runStart - 8) + (60 * BB.basePath * (to - from)) / vOf(from);
   // 走る人：ヒットならみんな進む。内野ゴロなら押し出される人だけ1つ進む
   if (k >= 1) {
     moveRunners(k);

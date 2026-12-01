@@ -851,7 +851,7 @@ export class BaseballScreen {
     const lefty = bbHand(charId).thr === 'L';
     const g = this.game;
     const a = (kind: BBAnim['kind'], tt = this.time): { bb: BBAnim } => ({ bb: { kind, t: tt, lefty, gear: 'field' } });
-    if (!pl) return a(g.phase === 'pitch' ? (i === 1 ? 'catcher' : 'ready') : 'stand');
+    if (!pl) return a(i === 1 ? 'catcher' : g.phase === 'pitch' ? 'ready' : 'stand');
     // 投げる（捕った人の送球・ダブルプレーの転送）
     const throwWin = (at: number, to: number) => t >= at - 10 && t < at + 20 ? { bb: { kind: 'fthrow', t: t - (at - 10), lefty, gear: 'field' } as BBAnim, face: BASES[to] as [number, number] } : null;
     if (i === pl.f && pl.throwTo >= 0 && !pl.selfTag && t >= pl.tf) {
@@ -876,11 +876,11 @@ export class BaseballScreen {
   }
 
   /** 走者が塁に着くフレーム */
-  private arriveAt(from: number, to: number, start = BB.runStart): number {
+  private arriveAt(from: number, to: number, start = BB.runStart, v = BB.runV): number {
     const pts: [number, number][] = [[0, 0], BASES[0], BASES[1], BASES[2], [0, 0]];
     let d = 0;
     for (let i = from + 1; i < to + 1; i++) d += Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
-    return start + (d / BB.runV) * 60;
+    return start + (d / v) * 60;
   }
 
   /** アウトが決まるフレーム（フライを捕った・送球が届いた） */
@@ -941,11 +941,11 @@ export class BaseballScreen {
   }
 
   /** 走者の位置：from（-1 = ホーム）から to（3 = ホーム）まで塁をまわる */
-  private runnerAt(from: number, to: number, t: number, start = BB.runStart): { x: number; z: number; turn: number; run: boolean; done: boolean } {
+  private runnerAt(from: number, to: number, t: number, start = BB.runStart, v = BB.runV): { x: number; z: number; turn: number; run: boolean; done: boolean } {
     const pts: [number, number][] = [[0, 0], BASES[0], BASES[1], BASES[2], [0, 0]];
     const a = from + 1;
     const b = to + 1;
-    let d = (BB.runV * Math.max(0, t - start)) / 60;
+    let d = (v * Math.max(0, t - start)) / 60;
     for (let i = a; i < b; i++) {
       const [x0, z0] = pts[i];
       const [x1, z1] = pts[i + 1];
@@ -964,9 +964,10 @@ export class BaseballScreen {
     const chars = this.fieldChars();
     const team = 1 - g.half;
     const ball = pl ? this.playBallPos(pl, t) : null;
-    // キャッチャーは打球を追う画面だけ（バッター視点ではカメラの前、ピッチャー視点ではストライクゾーンに重なるため）
+    // キャッチャーは、打つ視点（カメラのすぐ前に来る）以外では、いつもホームの後ろにいる
     for (let i = 1; i < FIELD_POS.length; i++) {
-      if (i === 1 && !pl) continue;
+      // キャッチャー：投球の間もホームの後ろでしゃがんで構える（打つ視点ではカメラのすぐ前に来るので出さない）
+      if (i === 1 && !pl && (this.role === 'bat' || this.watchBat)) continue;
       const c = chars[i];
       const m = this.extra(`f${i}`, c.charId, c.costume, team);
       const at = this.fielderAt(pl, i, t);
@@ -999,7 +1000,7 @@ export class BaseballScreen {
         if (r.out) {
           const t0 = this.outAt(pl, r) + 24;
           if (t > t0) {
-            const s0 = this.runnerAt(r.from, r.to, t0, r.start);
+            const s0 = this.runnerAt(r.from, r.to, t0, r.start, r.v);
             const [dx, dz] = dugoutAt(this.teamColor(g.half));
             const len = Math.hypot(dx - s0.x, dz - s0.z);
             const d = (2.2 * (t - t0)) / 60;
@@ -1009,11 +1010,11 @@ export class BaseballScreen {
             continue;
           }
         }
-        const at = this.runnerAt(r.from, r.to, t, r.start);
+        const at = this.runnerAt(r.from, r.to, t, r.start, r.v);
         // ホームにかえった人は、少しして消える
         if (at.done && (r.out || r.to === 3) && t > pl.end + 30) continue;
         // ぎりぎりの勝負になる塁にはスライディング（送球が届くのと着くのが近いとき）
-        const arrive = this.arriveAt(r.from, r.to, r.start);
+        const arrive = this.arriveAt(r.from, r.to, r.start, r.v);
         const tight = pl.kind !== 'homer' && r.to <= 3 && ((pl.throwTo === r.to && Math.abs(arrive - pl.throwArrive) < 14) || (pl.relayTo === r.to && pl.relayArrive !== undefined && Math.abs(arrive - pl.relayArrive) < 14));
         let bb: BBAnim;
         if (tight && t >= arrive - 8 && t < arrive + 28) {
@@ -1314,7 +1315,7 @@ export class BaseballScreen {
     const batR = pl?.runners.find((r) => r.from === -1);
     let showLab = false;
     if (pl && batR && pl.kind !== 'foul') {
-      const at = this.runnerAt(batR.from, batR.to, g.playT);
+      const at = this.runnerAt(batR.from, batR.to, g.playT, batR.start, batR.v);
       const v = new THREE.Vector3(at.x, 2.2, at.z).project(this.camera);
       // アウトになる人は、アウトが決まった瞬間（フライを捕った・送球が届いた）から「アウト」。それまでは「○塁へ！」（セーフとは出さない）
       const outAt = (r: (typeof pl.runners)[number]) => (pl.kind === 'catch' && r.from < 0 ? pl.tf : pl.relayTo === r.to && r.from < 0 && pl.relayArrive !== undefined ? pl.relayArrive : pl.throwArrive);
@@ -1333,7 +1334,7 @@ export class BaseballScreen {
       for (const r of pl.runners) {
         // アウトになる人の塁は光らせない
         if (r.out) continue;
-        const a = this.runnerAt(r.from, r.to, g.playT, r.start);
+        const a = this.runnerAt(r.from, r.to, g.playT, r.start, r.v);
         if (a.done && r.to < 3) lit[r.to] = true;
         else if (!a.done && r.from >= 0 && g.playT <= BB.runStart) lit[r.from] = true;
       }

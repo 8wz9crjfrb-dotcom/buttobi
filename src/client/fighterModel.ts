@@ -530,7 +530,8 @@ export class FighterModel {
   batShake = 0;
   /** 野球の道具（ユニフォームのときだけ）：打つ・走る間のヘルメット、守る間のグラブ。ヘルメットの間はキャラの帽子を隠す */
   private gearOpt: { num: number; team: number; thr: 'L' | 'R' } | null = null;
-  private hatGroup: THREE.Group | null = null;
+  /** ヘルメットをかぶる間だけ隠す物（帽子・頭の上の飾り・ヘルメットに収まらない大きな物） */
+  private helmetHide: THREE.Object3D[] = [];
   /** 帽子の部品（形から見分けにくいものは、作るときにここへ入れる。ヘルメットの間は隠す） */
   private capParts: THREE.Object3D[] = [];
   private helmet: THREE.Group | null = null;
@@ -903,30 +904,61 @@ export class FighterModel {
     // 頭より上にある物（帽子・頭の上の飾り）は、ヘルメットをかぶる間だけ隠す
     this.root.updateMatrixWorld(true);
     const inv = this.head.matrixWorld.clone().invert();
-    const hat = new THREE.Group();
-    // 部品1つずつ見て、全体が眉より上にある物（帽子・つば・頭の上の飾り）を集める
+    // 部品1つずつ見て、全体が眉より上にある物（帽子・つば・頭の上の飾り）を集める。移さずに、ヘルメットの間だけ隠す
+    // （3B の髪のように、仕事ごとの入れ物で表示を切り替えている物もあるので、親は変えない）
     const top: THREE.Mesh[] = [];
     const box = new THREE.Box3();
+    const isFace = (m: THREE.Object3D) => this.browMeshes.some((b) => b.mesh === m) || (!!this.sweat && isAncestor(this.sweat, m));
     this.head.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh || m.material === this.outlineMat || !m.geometry) return;
       m.geometry.computeBoundingBox();
       box.copy(m.geometry.boundingBox!).applyMatrix4(m.matrixWorld).applyMatrix4(inv);
-      if (box.min.y > 0.35 && !this.browMeshes.some((b) => b.mesh === m) && !(this.sweat && isAncestor(this.sweat, m))) top.push(m);
+      if (box.min.y > 0.35 && !isFace(m)) top.push(m);
     });
     for (const m of this.capParts) if (!top.includes(m as THREE.Mesh)) top.push(m as THREE.Mesh);
-    this.head.add(hat);
-    // 親がすでに移す物に入っているときは、親ごと移る
-    for (const m of top) if (!top.some((q) => q !== m && isAncestor(q, m))) hat.attach(m);
-    this.hatGroup = hat;
+    // ヘルメットの大きさ：残る髪などが突き抜けないように、キャラごとに、ヘルメットが覆う所の一番外まで広げる
+    const HS = [1.03, 0.98, 1.04];
+    const CY = 0.3;
+    let rmax = 0.345;
+    const v = new THREE.Vector3();
+    const over: { m: THREE.Mesh; r: number }[] = [];
+    this.head.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || m.material === this.outlineMat || !m.geometry || isFace(m)) return;
+      if (top.some((q) => q === m || isAncestor(q, m))) return;
+      const pos = m.geometry.attributes.position;
+      if (!pos) return;
+      const mat = new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld);
+      let r = 0;
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mat);
+        // 顔の前（正面から左右60度）はヘルメットがあいているので、おでこより上だけを見る
+        const front = Math.abs(Math.atan2(v.x, v.z)) < 1.05;
+        if (v.y < (front ? 0.43 : 0.2)) continue;
+        r = Math.max(r, Math.hypot(v.x / HS[0], (v.y - CY) / HS[1], v.z / HS[2]));
+      }
+      if (r > 0) over.push({ m, r });
+    });
+    const RMAX = 0.43;
+    for (const o of over) if (o.r <= RMAX) rmax = Math.max(rmax, o.r + 0.012);
+    // それでも収まらない大きな物（大きな飾りなど）は、ヘルメットの間だけ隠す
+    // 揺れる部品（ツインテールなど）は、付け根ごと隠す（先だけ残らないように）
+    for (const o of over) {
+      if (o.r <= RMAX) continue;
+      const par = o.m.parent;
+      top.push(par && par !== this.head && this.swings.some((w) => w.g === par) ? (par as THREE.Mesh) : o.m);
+    }
+    this.helmetHide = top.filter((m) => !top.some((q) => q !== m && isAncestor(q, m)));
     // ヘルメット（チームの色。顔の前はあけて、耳と後ろを覆う）
+    const R = rmax;
     const hm = new THREE.Group();
-    hm.position.set(0, 0.3, 0);
+    hm.position.set(0, CY, 0);
     this.head.add(hm);
     const shell = this.toon(main);
-    this.part(hm, new THREE.SphereGeometry(0.345, 22, 10, 0, Math.PI * 2, 0, 1.2), shell, [0, 0, -0.01], { scale: [1.03, 0.98, 1.04] });
-    this.part(hm, new THREE.SphereGeometry(0.345, 22, 6, Math.PI / 2 + 1.05, Math.PI * 2 - 2.1, 1.19, 0.72), shell, [0, 0, -0.01], { scale: [1.03, 0.98, 1.04] });
-    this.part(hm, new THREE.CylinderGeometry(0.17, 0.17, 0.022, 18, 1, false, -Math.PI / 2, Math.PI), shell, [0, 0.11, 0.2], { rot: [0.18, 0, 0] });
+    this.part(hm, new THREE.SphereGeometry(R, 22, 10, 0, Math.PI * 2, 0, 1.2), shell, [0, 0, 0], { scale: HS as [number, number, number] });
+    this.part(hm, new THREE.SphereGeometry(R, 22, 6, Math.PI / 2 + 1.05, Math.PI * 2 - 2.1, 1.19, 0.72), shell, [0, 0, 0], { scale: HS as [number, number, number] });
+    this.part(hm, new THREE.CylinderGeometry(0.17, 0.17, 0.022, 18, 1, false, -Math.PI / 2, Math.PI), shell, [0, 0.11 + (R - 0.345) * 0.4, 0.2 + (R - 0.345)], { rot: [0.18, 0, 0] });
     hm.visible = false;
     this.helmet = hm;
     // グラブ（投げる手と反対の手）
@@ -2585,6 +2617,12 @@ export class FighterModel {
     // 3B：仕事に合わせて見た目と性能（技の速さ）を切り替える
     if (def.id === 'threeb') {
       if (this.cycleJobs) this.previewJob = Math.floor(time / 1.3) % 3;
+      // 野球：打者はバンドマン、塁にいる・走るときはバーテンダー、投手と守備は美容師
+      if (this.gearOpt && this.bb) {
+        const k = this.bb.kind;
+        const gear = this.bb.gear ?? (k === 'run' || k === 'trot' || k === 'slide' ? 'run' : k === 'stance' || k === 'load' || k === 'swing' || k === 'whiff' || k === 'take' || k === 'sad' ? 'bat' : 'field');
+        this.previewJob = gear === 'bat' ? 1 : gear === 'run' ? 2 : 0;
+      }
       const j = this.previewJob ?? fxJob(v.fx);
       if (j !== this.job) this.setJob(j);
       def = threebDef(j);
@@ -2658,7 +2696,7 @@ export class FighterModel {
       const gear = this.bb ? (this.bb.gear ?? (k === 'run' || k === 'trot' || k === 'slide' ? 'run' : k === 'stance' || k === 'load' || k === 'swing' || k === 'whiff' || k === 'take' || k === 'sad' ? 'bat' : 'field')) : null;
       const helmetOn = gear === 'bat' || gear === 'run';
       if (this.helmet) this.helmet.visible = helmetOn;
-      if (this.hatGroup) this.hatGroup.visible = !helmetOn;
+      for (const o of this.helmetHide) o.visible = !helmetOn;
       if (this.glove) this.glove.visible = gear === 'field';
     }
     // ポーズをいきなり切り替えず、ばねのように追いかけてなめらかにする（攻撃中は速く追いかける）

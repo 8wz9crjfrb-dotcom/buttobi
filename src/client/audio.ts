@@ -19,7 +19,8 @@ export class Sfx {
       const d = this.noise.getChannelData(0);
       for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     }
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    // 止まっている（suspended）・iPhone で電話や別のアプリに中断された（interrupted）ときは、タップのたびに再開する
+    if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => undefined);
   }
 
   private tone(freq: number, dur: number, type: OscillatorType, vol: number, slideTo?: number): void {
