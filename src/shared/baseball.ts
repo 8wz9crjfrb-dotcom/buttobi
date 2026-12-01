@@ -122,7 +122,7 @@ export const PITCH_SKILLS: Record<PitchSkill, { name: string; desc: string }> = 
 export const BAT_SKILLS: Record<BatSkill, { name: string; desc: string }> = {
   wall: { name: '鉄壁ブロック', desc: 'バットの当たる範囲が1.5倍' },
   hack: { name: 'ハッキング', desc: 'この球は曲がらない（相手の固有球も消える）' },
-  steal: { name: '盗塁', desc: '塁にいる走者が全員1つ進む（走者がいるときだけ）' },
+  steal: { name: '盗塁', desc: '1塁・2塁の走者が1つ先の塁へ進む（先の塁があいているときだけ。ホームには走らない）' },
   god: { name: '神回', desc: 'バットの芯が2倍の大きさ' },
   tension: { name: 'ハイテンション', desc: '振るタイミングの幅が2倍' },
   gacha: { name: 'ガチャ打法', desc: '当たると、3回に1回は大当たり（打球1.6倍）' },
@@ -172,11 +172,12 @@ export function bbMvpScore(log: [number, BBResult, number][], slot: number, won:
   return v;
 }
 
-/** その試合の MVP（点がいちばん高い人。同じなら勝ったチーム、それでも同じなら打撃の点が高い人）。-1 = だれもいない */
+/** その試合の MVP：勝ったチームの中で、点がいちばん高い人（引き分けは両チームから）。-1 = だれもいない */
 export function bbMvp(g: { setup: BBSetup; log: [number, BBResult, number][]; winner: number }): number {
   let best = -1;
   let bestV = -Infinity;
   for (const p of g.setup.players) {
+    if (g.winner >= 0 && p.team % 2 !== g.winner) continue;
     const won = g.winner >= 0 && p.team % 2 === g.winner;
     const v = bbMvpScore(g.log, p.slot, won) + (won ? 0.001 : 0);
     if (v > bestV) {
@@ -487,8 +488,13 @@ export class Baseball {
   /** バッター：固有技を使う（ピッチャーが投げる前だけ。1球に1つ） */
   canBatSkill(slot: number): boolean {
     if (this.batter.slot !== slot || (this.phase !== 'ready' && this.phase !== 'aim') || this.batSkill || this.skillsLeft(slot, 'bat') <= 0) return false;
-    if (bbRep(this.batter.charId).bs === 'steal' && !this.bases.some(Boolean)) return false;
+    if (bbRep(this.batter.charId).bs === 'steal' && !this.canSteal) return false;
     return true;
+  }
+  /** 盗塁できる走者がいるか（1塁か2塁にいて、先の塁があいている） */
+  get canSteal(): boolean {
+    const b = this.bases;
+    return (b[1] && !b[2]) || (b[0] && (!b[1] || !b[2]));
   }
   useBatSkill(slot: number): void {
     if (!this.canBatSkill(slot)) return;
@@ -499,22 +505,16 @@ export class Baseball {
       // 盗塁は使った瞬間に走者が進むので、その場で見せる（カットインの間は、ピッチャーは投げられない）
       this.events.push({ k: 'skill', slot, bat: true, name: BAT_SKILLS[bs].name, desc: BAT_SKILLS[bs].desc });
       this.holdT = BB.cutinT;
-      // 走者が全員1つ進む（3塁の人はかえって1点）
+      // 2塁・1塁の走者が、先の塁があいていれば1つ進む（3塁の走者はホームには走らない＝これで点は入らない）
       const b = this.bases;
-      let runs = 0;
       const rs = this.runners;
-      for (let i = 2; i >= 0; i--) {
-        if (!b[i]) continue;
+      for (const i of [1, 0]) {
+        if (!b[i] || b[i + 1]) continue;
+        b[i + 1] = true;
+        rs[i + 1] = rs[i];
         b[i] = false;
-        const who = rs[i];
         rs[i] = -1;
-        if (i === 2) runs++;
-        else {
-          b[i + 1] = true;
-          rs[i + 1] = who;
-        }
       }
-      this.addRuns(runs);
     }
   }
   private addRuns(runs: number): void {

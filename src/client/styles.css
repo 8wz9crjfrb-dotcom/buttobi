@@ -2479,6 +2479,11 @@ table.rec td:first-child {
 }
 
 /* FPS の表示は対戦中（練習モードを含む）だけ左上に出す。メニューなどの画面を開いている間は隠す */
+/* 野球では FPS は左下に（右上・左上は試合の表示と重なるため） */
+#app:has(.bb-ui) #fps {
+  top: auto;
+  bottom: calc(4px + var(--safe-b));
+}
 #app:has(.screen) #fps {
   display: none;
 }

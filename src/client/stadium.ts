@@ -15,6 +15,7 @@ export interface StadiumBoard {
   lines: [number[], number[]];
   innings: number;
   batter: string;
+  pitcher: string;
   balls: number;
   strikes: number;
   outs: number;
@@ -606,7 +607,10 @@ export class Stadium {
     g.fillStyle = '#ffffff';
     g.textAlign = 'left';
     g.font = 'bold 36px sans-serif';
-    g.fillText(`打者 ${b.batter}`, 28, 330, 520);
+    g.fillText(`打者 ${b.batter}`, 28, 300, 560);
+    g.fillStyle = '#c9d4e8';
+    g.font = 'bold 30px sans-serif';
+    g.fillText(`投手 ${b.pitcher}`, 28, 360, 560);
     const lamp = (label: string, n2: number, max: number, color: string, x: number) => {
       g.fillStyle = '#9fb0c8';
       g.font = 'bold 30px sans-serif';

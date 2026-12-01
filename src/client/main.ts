@@ -5422,6 +5422,7 @@ function showLobby(): void {
           nextLabel: 'これにする',
           allowRandom: true,
           ball: l.rules.mode === 'ball',
+          baseball: l.rules.mode === 'baseball',
           onBack: showLobby,
           onNext: (id) => {
             net.costumeMap = myCostumeMap();

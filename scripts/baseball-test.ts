@@ -383,7 +383,7 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8, skill = false) => {
   check('打つ固有技を使っても、投げる固有球の回数は減らない', g.skillsLeft(me, 'pitch') === BB.skillUses);
 }
 {
-  // 盗塁：走者がいないと使えない、いると1つ進む
+  // 盗塁：進める走者がいないと使えない。1塁・2塁の走者だけ1つ進む（ホームには走らない）
   const g = withChars('guard', 'thief');
   until(g, () => g.phase === 'aim');
   const me = g.batter.slot;
@@ -391,7 +391,17 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8, skill = false) => {
   g.bases = [true, false, true];
   const before = g.score[g.half];
   g.useBatSkill(me);
-  check('盗塁：走者が1つずつ進み、3塁の人はかえる', g.bases.join() === 'false,true,false' && g.score[g.half] === before + 1);
+  check('盗塁：1塁の走者は2塁へ進み、3塁の走者はホームに走らない（点は入らない）', g.bases.join() === 'false,true,true' && g.score[g.half] === before);
+  // 3塁だけ・満塁は、進める走者がいないので使えない
+  const g2 = withChars('guard', 'thief');
+  until(g2, () => g2.phase === 'aim');
+  g2.bases = [false, false, true];
+  const c3 = g2.canBatSkill(g2.batter.slot);
+  g2.bases = [true, true, true];
+  const cFull = g2.canBatSkill(g2.batter.slot);
+  g2.bases = [true, true, false];
+  const c12 = g2.canBatSkill(g2.batter.slot);
+  check('盗塁：3塁だけ・満塁のときは使えない（1・2塁なら使える）', !c3 && !cFull && c12);
 }
 {
   // CPUどうしでも固有技を使う
@@ -567,6 +577,9 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8, skill = false) => {
   check('成績：投げた人ごとに、打者・奪三振・被安打を数える', l1.bf === 3 && l1.k === 1 && l1.ha === 2 && bbLine(log, 0).k === 1);
   const g = { setup: { players: [0, 1, 2, 3].map((slot) => ({ slot, name: String(slot), charId: 'guard', cpu: true, level: 5, team: slot % 2 })), innings: 1, seed: 1 }, log, winner: 0 };
   check('MVP：ホームランとヒットを打った人', bbMvp(g) === 0, String(bbMvp(g)));
+  // 負けたチームの人がいちばん活躍しても、MVP は勝ったチームから選ぶ
+  const g2 = { ...g, winner: 1 };
+  check('MVP：勝ったチームの中から選ぶ', bbMvp(g2) % 2 === 1, String(bbMvp(g2)));
 }
 
 // ---- 打者の固有技は、投手が投げるまで相手に知らせない（投げた瞬間にカットイン）

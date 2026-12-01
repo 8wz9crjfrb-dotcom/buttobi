@@ -1685,7 +1685,7 @@ export class BaseballScreen {
     bBtn.classList.toggle('show', role === 'bat' && (before || (g.phase === 'pitch' && g.batSkill !== null)));
     bBtn.classList.toggle('on', g.batSkill !== null);
     bBtn.classList.toggle('off', g.batSkill === null && !g.canBatSkill(this.mySlot));
-    bBtn.innerHTML = `固有「${BAT_SKILLS[bsk].name}」<em>${BAT_SKILLS[bsk].desc}</em><small>${g.batSkill ? '発動中 ✓' : g.skillsLeft(this.mySlot, 'bat') <= 0 ? '残り0回' : bsk === 'steal' && !g.bases.some(Boolean) ? '走者がいると使える' : `残り${g.skillsLeft(this.mySlot, 'bat')}回・タップで使う`}</small>`;
+    bBtn.innerHTML = `固有「${BAT_SKILLS[bsk].name}」<em>${BAT_SKILLS[bsk].desc}</em><small>${g.batSkill ? '発動中 ✓' : g.skillsLeft(this.mySlot, 'bat') <= 0 ? '残り0回' : bsk === 'steal' && !g.canSteal ? '進める走者がいると使える' : `残り${g.skillsLeft(this.mySlot, 'bat')}回・タップで使う`}</small>`;
     // 打つ番：画面をなぞってバットを動かす（スティックとボタンは隠す）
     this.ui.querySelector<HTMLElement>('.bb-drag')!.classList.toggle('on', role === 'bat');
     this.hooks.setPad(role === 'pitch' && before ? (this.selecting ? 'select' : 'aim') : role === 'bat' ? 'bat' : 'wait');
@@ -1707,6 +1707,7 @@ export class BaseballScreen {
       lines: [g.lines[0].slice(), g.lines[1].slice()],
       innings: g.setup.innings,
       batter: g.finished ? '' : `${g.batter.name}（${getCharacter(g.batter.charId).name}）`,
+      pitcher: g.finished ? '' : `${g.pitcher.name}（${getCharacter(g.pitcher.charId).name}）`,
       balls: g.balls,
       strikes: g.strikes,
       outs: g.outs,
