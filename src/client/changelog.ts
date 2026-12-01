@@ -208,7 +208,8 @@ export function newsSeen(): string {
 
 export function markNewsSeen(): void {
   try {
-    localStorage.setItem(KEY, NEWS[0]?.id ?? '');
+    // 一覧のいちばん新しい（id がいちばん大きい）お知らせまで読んだことにする（並び順には頼らない）
+    localStorage.setItem(KEY, NEWS.reduce((m, n) => (n.id > m ? n.id : m), ''));
   } catch {
     /* 保存できなくても続ける */
   }
