@@ -48,7 +48,7 @@ import { claimLogin, recordBaseballWin, DUP_REFUND, GACHA_COST, LOGIN_REWARDS, l
 const URSP = '<i class="ur-sp" aria-hidden="true"></i>';
 import { COSTUMES, GACHA_COSTUMES, getCostume, rarityName } from '../shared/costumes';
 import { BaseballScreen, STADIUMS, type BBPadState } from './baseballScreen';
-import { BAT_SKILLS, bbLine, bbMvp, bbRep, bbStats, handText, PITCH_NAMES, PITCH_SKILLS, type Baseball } from '../shared/baseball';
+import { BAT_SKILLS, BB, bbLine, bbMvp, bbRep, bbStats, handText, PITCH_NAMES, PITCH_SKILLS, type Baseball } from '../shared/baseball';
 
 registerServiceWorker();
 preventZoomGestures();
@@ -418,7 +418,7 @@ function startSession(s: Session): void {
 // ---------------------------------------------------------------------------
 // 野球（CPUと1対1）
 let bbScreen: BaseballScreen | null = null;
-let bbLast: { me: MatchSetup['players'][number]; cpus: MatchSetup['players'][number][]; innings: number; first?: MatchRules['bbFirst']; stadium?: string } | null = null;
+let bbLast: { me: MatchSetup['players'][number]; cpus: MatchSetup['players'][number][]; innings: number; first?: MatchRules['bbFirst']; stadium?: string; extra?: boolean } | null = null;
 const bbUiRoot = document.getElementById('app')!;
 
 /**
@@ -446,8 +446,8 @@ function resetPadAfterBaseball(): void {
  * CPU戦の野球。cpus の前から (人数-1) 人が味方、残りが相手（1チームの人数 = (cpus.length + 1) / 2）。
  * 打順はチームの中で順番に回り、ピッチャーはイニングごとに交代する
  */
-function startBaseball(me: MatchSetup['players'][number], cpus: MatchSetup['players'][number][], innings: number, first: MatchRules['bbFirst'] = 'random', stadium = settings.stadiumId ?? 'day'): void {
-  bbLast = { me, cpus, innings, first, stadium };
+function startBaseball(me: MatchSetup['players'][number], cpus: MatchSetup['players'][number][], innings: number, first: MatchRules['bbFirst'] = 'random', stadium = settings.stadiumId ?? 'day', extra = settings.rules.bbExtra !== false): void {
+  bbLast = { me, cpus, innings, first, stadium, extra };
   const size = Math.max(1, Math.ceil((cpus.length + 1) / 2));
   // 先攻・後攻（ランダムなら毎試合ランダム）
   const meFirst = first === 'a' ? true : first === 'b' ? false : Math.random() < 0.5;
@@ -459,6 +459,7 @@ function startBaseball(me: MatchSetup['players'][number], cpus: MatchSetup['play
         ...cpus.map((c, i) => ({ slot: i + 1, name: c.name, charId: c.charId, costume: c.costume, cpu: true, level: c.cpuLevel || 5, team: (i < size - 1) === meFirst ? 0 : 1 })),
       ],
       innings,
+      extra: extra ? BB.extraMax : 0,
       seed,
     },
     0,
@@ -479,6 +480,7 @@ function startOnlineBaseball(setup: MatchSetup, mySlot: number): void {
         return { slot: p.slot, name: p.name, charId: p.charId, costume: p.costume, cpu: p.cpu, level: p.cpuLevel || 5, team: ((p.team ?? 0) + (flip ? 1 : 0)) % 2, color: (p.team ?? 0) % 2 };
       }),
       innings: setup.rules.innings ?? 2,
+      extra: setup.rules.bbExtra === false ? 0 : BB.extraMax,
       seed: setup.seed,
     },
     mySlot,
@@ -511,6 +513,8 @@ function openBaseball(bbSetup: ConstructorParameters<typeof BaseballScreen>[0], 
         else if (k === 'strike') sfx.beep(true);
         else if (k === 'ball') sfx.beep(false);
         else if (k === 'homer') sfx.homerFanfare();
+        else if (k === 'playball') sfx.playBall();
+        else if (k === 'walkoff') sfx.walkoff();
         else if (k === 'cheer') sfx.buff();
         else if (k === 'out') sfx.poof();
         else if (k === 'end') sfx.finish();
@@ -631,7 +635,9 @@ function showBaseballResult(g: Baseball, mySlot: number, online = false): void {
   // 観戦（試合に出ていない）は -1
   const myTeam = me ? me.team % 2 : -1;
   const w = g.winner;
-  const title = w < 0 ? '引き分け' : myTeam < 0 ? `${TEAM_NAMES[w]}チームの勝ち` : w === myTeam ? 'あなたの勝ち！' : 'あなたの負け…';
+  // サヨナラで決まったときは「サヨナラ勝ち・負け」
+  const sy = g.walkoff ? 'サヨナラ' : '';
+  const title = w < 0 ? '引き分け' : myTeam < 0 ? `${TEAM_NAMES[w]}チームの${sy}勝ち` : w === myTeam ? `${sy ? 'サヨナラ' : 'あなたの'}勝ち！` : `${sy ? 'サヨナラ' : 'あなたの'}負け…`;
   const mine = g.log.filter(([s]) => s === mySlot).map(([, r]) => r);
   const hits = mine.filter((r) => r === 'single' || r === 'double' || r === 'triple' || r === 'homer').length;
   const hr = mine.filter((r) => r === 'homer').length;
@@ -726,7 +732,7 @@ function showBaseballResult(g: Baseball, mySlot: number, online = false): void {
   });
   el.querySelector('[data-again]')!.addEventListener('click', () => {
     el.remove();
-    if (bbLast) startBaseball(bbLast.me, bbLast.cpus, bbLast.innings, bbLast.first, bbLast.stadium);
+    if (bbLast) startBaseball(bbLast.me, bbLast.cpus, bbLast.innings, bbLast.first, bbLast.stadium, bbLast.extra);
   });
 }
 
@@ -2055,7 +2061,7 @@ function ruleText(r: MatchRules): string {
               : r.mode === 'vault'
                 ? `金塊どろぼう（${r.vaultGoal ?? VAULT.goal}本先取）${r.timeLimit / 60}分`
                 : r.mode === 'baseball'
-                  ? `野球（${r.innings ?? 2}イニング・3アウトで交代）`
+                  ? `野球（${r.innings ?? 2}イニング・延長${r.bbExtra === false ? 'なし' : 'あり'}）`
                   : r.mode === 'bounty'
                   ? `賞金首 ${r.timeLimit / 60}分`
                   : r.mode === 'coins'
@@ -2089,6 +2095,7 @@ function ruleControls(rules: MatchRules, online = false): string {
   return `
     <div class="opt opt-wide">モード ${seg('mode', modes, rules.mode)}</div>
     <div class="opt" data-show="baseball">イニング ${seg('innings', [[1, '1回'], [2, '2回'], [3, '3回'], [5, '5回']], rules.innings ?? 2)}</div>
+    <div class="opt" data-show="baseball">延長戦 ${seg('bbextra', [['on', 'あり'], ['off', 'なし']], rules.bbExtra === false ? 'off' : 'on')}</div>
     <div class="opt" data-show="baseball">先攻・後攻 ${seg('bbfirst', online ? [['random', 'ランダム'], ['a', '赤が先攻'], ['b', '青が先攻']] : [['random', 'ランダム'], ['a', '先攻'], ['b', '後攻']], rules.bbFirst ?? 'random')}</div>
     ${online ? '' : `<div class="opt" data-show="baseball">1チームの人数 ${seg('bbsize', [[1, '1人'], [2, '2人'], [3, '3人']], rules.bbSize ?? 1)}</div>`}
     <div class="opt opt-wide mode-info" data-mode-info>${modeInfoHtml(rules.mode)}</div>
@@ -2149,6 +2156,10 @@ function bindRules(root: HTMLElement, rules: MatchRules, onChange: () => void): 
   });
   bindSeg(root, 'innings', (v) => {
     rules.innings = Number(v);
+    onChange();
+  });
+  bindSeg(root, 'bbextra', (v) => {
+    rules.bbExtra = v === 'on';
     onChange();
   });
   bindSeg(root, 'bbfirst', (v) => {
@@ -2730,7 +2741,7 @@ function showLocalRules(): void {
           const mates = Array.from({ length: size - 1 }, (_, i) => pick(size + i));
           const cpus = [...mates, ...foes].map((charId, i) => ({ slot: i + 1, name: '', charId, cpu: true, cpuLevel: settings.cpuLevel || 5, team: 0 }));
           nameCpus(cpus);
-          startBaseball(players[0], cpus, rules.innings ?? 2, rules.bbFirst ?? 'random');
+          startBaseball(players[0], cpus, rules.innings ?? 2, rules.bbFirst ?? 'random', undefined, rules.bbExtra !== false);
           return;
         }
         const seed = (Math.random() * 1e9) | 0;

@@ -153,6 +153,8 @@ export interface MatchRules {
   vaultGoal?: number;
   /** 野球：イニング数 */
   innings?: number;
+  /** 野球：同点なら延長戦をする（なし = する） */
+  bbExtra?: boolean;
   /** 野球：先攻・後攻（random = ランダム、a = CPU戦は自分が先攻／オンラインは赤が先攻、b = その逆） */
   bbFirst?: 'random' | 'a' | 'b';
   /** 野球（CPU戦）：1チームの人数（1〜3） */

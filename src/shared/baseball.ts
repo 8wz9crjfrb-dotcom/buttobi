@@ -292,6 +292,12 @@ export const BB = {
   outsPerHalf: 3,
   /** 間の時間（フレーム） */
   readyT: 50,
+  /** 試合の始まり（プレイボールの合図）の間（フレーム） */
+  openT: 130,
+  /** 延長戦の上限（イニング）：これを過ぎても同点なら引き分け */
+  extraMax: 3,
+  /** サヨナラのときに、結果を長めに見せる（フレーム） */
+  walkoffT: 90,
   aimMax: 12 * 60,
   /** オンライン：遠くのバッターが「見送った」と知らせてこないとき、ホームベースを過ぎてから見送りにするまで（フレーム） */
   remoteWait: 50,
@@ -337,6 +343,8 @@ export interface BBSetup {
   players: BBPlayer[];
   /** イニング数 */
   innings: number;
+  /** 延長戦：同点のときに足すイニングの上限（0・なし = 延長しない） */
+  extra?: number;
   seed: number;
 }
 
@@ -347,7 +355,7 @@ export type BBEvent =
   | { k: 'swing' }
   | { k: 'contact'; q: number; sweet?: boolean }
   | { k: 'call'; c: BBCall }
-  | { k: 'result'; r: BBResult; runs: number; note?: string }
+  | { k: 'result'; r: BBResult; runs: number; note?: string; walkoff?: boolean }
   | { k: 'change' }
   | { k: 'end' };
 
@@ -377,7 +385,8 @@ export class Baseball {
   /** イニングごとの点（スコアボード用）：[チーム][イニング-1] */
   lines: [number[], number[]] = [[], []];
   phase: BBPhase = 'ready';
-  timer = BB.readyT;
+  /** はじめはプレイボールの合図のぶん長く待つ */
+  timer = BB.readyT + BB.openT;
   /** 打順：チームごとに、次に打つ人の番号 */
   private order: [number, number] = [0, 0];
   /** ピッチャーの狙い、バッターのミートの丸 */
@@ -438,6 +447,8 @@ export class Baseball {
   private plate = { x: 0, y: 0 };
   private resolved: BBResult | null = null;
   finished = false;
+  /** サヨナラで終わった（最終回・延長の裏に後攻が勝ち越した） */
+  walkoff = false;
 
   constructor(setup: BBSetup) {
     this.setup = setup;
@@ -1151,14 +1162,18 @@ export class Baseball {
       b[0] = true;
       rs[0] = me;
     } else if (!pl) this.outs++;
+    const before = this.score[1] - this.score[0];
     this.addRuns(runs);
+    // サヨナラ：最終回（延長を含む）の裏に、後攻のチームが勝ち越した
+    const walkoff = this.inning >= this.setup.innings && this.half === 1 && before <= 0 && this.score[1] > this.score[0];
+    if (walkoff) this.walkoff = true;
     this.lastResult = r;
     this.lastRuns = runs;
     this.log.push([this.batter.slot, r, this.pitcher.slot]);
-    this.events.push({ k: 'result', r, runs, ...(pl?.note ? { note: pl.note } : {}) });
+    this.events.push({ k: 'result', r, runs, ...(pl?.note ? { note: pl.note } : {}), ...(walkoff ? { walkoff: true } : {}) });
     this.resolved = r;
     this.phase = 'result';
-    this.timer = BB.resultT + (r === 'homer' ? 40 : 0);
+    this.timer = BB.resultT + (r === 'homer' ? 40 : 0) + (walkoff ? BB.walkoffT : 0);
   }
 
   private nextBatter(): void {
@@ -1184,7 +1199,8 @@ export class Baseball {
       if (last && this.score[1] > this.score[0]) return this.endGame();
       this.half = 1;
     } else {
-      if (last) return this.endGame();
+      // 最終回（延長を含む）の裏が終わった：同点で延長ありなら次の回へ。延長の上限まで来たら引き分け
+      if (last && !(this.score[0] === this.score[1] && this.inning < this.setup.innings + Math.min(BB.extraMax, this.setup.extra ?? 0))) return this.endGame();
       this.half = 0;
       this.inning++;
     }
@@ -1199,6 +1215,11 @@ export class Baseball {
     this.phase = 'end';
     this.finished = true;
     this.events.push({ k: 'end' });
+  }
+
+  /** 延長戦の回か */
+  get extraInning(): boolean {
+    return this.inning > this.setup.innings;
   }
 
   /** 勝ったチーム（-1 = 引き分け） */

@@ -143,6 +143,61 @@ const pitchAt = (x: number, y: number) => (g: Baseball) => {
   until(g, () => g.phase !== 'result');
   check('最終回の裏に勝ち越したら、サヨナラで終わる', g.finished && g.winner === 1);
 }
+// ---- サヨナラの知らせ・延長戦・試合の始まりの合図
+{
+  const fin = (g: Baseball, r: string) => (g as unknown as { finishAtBat(r: string): void }).finishAtBat(r);
+  const g = new Baseball(setup(1));
+  g.half = 1;
+  g.score = [2, 2];
+  g.bases = [false, false, true];
+  fin(g, 'single');
+  check('サヨナラ：結果の知らせに walkoff が付く', g.walkoff && g.events.some((e) => e.k === 'result' && e.walkoff));
+  const h = new Baseball(setup(1));
+  h.score = [3, 0];
+  fin(h, 'single');
+  check('ふつうの点はサヨナラにならない', !h.walkoff && !h.events.some((e) => e.k === 'result' && e.walkoff));
+  // 最終回の裏が同点で終わる：延長ありなら次の回、なしなら引き分け
+  const endBottom = (extra: number, inning = 1) => {
+    const x = new Baseball({ ...setup(1), extra });
+    x.inning = inning;
+    x.half = 1;
+    x.score = [1, 1];
+    x.outs = BB.outsPerHalf - 1;
+    fin(x, 'strikeout');
+    until(x, () => x.phase !== 'result');
+    return x;
+  };
+  const e1 = endBottom(BB.extraMax);
+  check('延長あり：同点なら延長の表に進む', !e1.finished && e1.inning === 2 && e1.half === 0 && e1.extraInning);
+  const e0 = endBottom(0);
+  check('延長なし：同点なら引き分け', e0.finished && e0.winner === -1);
+  const eMax = endBottom(BB.extraMax, 1 + BB.extraMax);
+  check(`延長は${BB.extraMax}回まで：それでも同点なら引き分け`, eMax.finished && eMax.winner === -1);
+  // 延長の表に先攻が勝ち越して、裏で追いつけなければ終わり（裏で勝ち越せばサヨナラ）
+  const w = new Baseball({ ...setup(1), extra: BB.extraMax });
+  w.inning = 2;
+  w.half = 1;
+  w.score = [3, 3];
+  fin(w, 'homer');
+  until(w, () => w.phase !== 'result');
+  check('延長の裏に勝ち越したらサヨナラ', w.finished && w.walkoff && w.winner === 1);
+  // CPUどうし・延長ありでも必ず終わる
+  let allEnd = true;
+  let extraSeen = 0;
+  for (let seed = 1; seed <= 30; seed++) {
+    const st = { ...setup(1, seed), extra: BB.extraMax };
+    st.players.forEach((p) => (p.cpu = true));
+    const c = new Baseball(st);
+    const cpu = new BBCpu(seed);
+    until(c, () => c.finished, (gg) => new Map(gg.setup.players.map((p) => [p.slot, cpu.think(gg, p.slot)])), 60 * 60 * 20);
+    if (!c.finished) allEnd = false;
+    if (c.lines[0].length > 1) extraSeen++;
+  }
+  check('CPUどうし・延長ありでも試合が終わる（30試合）', allEnd, `延長になった試合 ${extraSeen}`);
+  // はじめはプレイボールの合図のぶん待つ
+  const o = new Baseball(setup(1));
+  check('試合の始まりは合図のぶん長く待つ', o.timer === BB.readyT + BB.openT);
+}
 // ---- 打球と守備：ゴロははねる。守備が捕ってアウト・抜ければヒット・フェンスを越えればホームラン
 {
   const hit = (speed: number, launch: number, spray: number): HitInit => {

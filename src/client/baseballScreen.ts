@@ -20,7 +20,7 @@ export type BBPadState = 'select' | 'aim' | 'bat' | 'wait';
 
 /** 画面に出すときに呼ぶもの（音・終わったとき） */
 export interface BBHooks {
-  sound: (kind: 'pitch' | 'tick' | 'swing' | 'hit' | 'hitSweet' | 'strike' | 'ball' | 'homer' | 'homerSure' | 'score' | 'cheer' | 'out' | 'end') => void;
+  sound: (kind: 'pitch' | 'tick' | 'swing' | 'hit' | 'hitSweet' | 'strike' | 'ball' | 'homer' | 'homerSure' | 'score' | 'cheer' | 'out' | 'end' | 'playball' | 'walkoff') => void;
   onEnd: (g: Baseball, mySlot: number) => void;
   /** ボタンの名前を、投げる・打つに合わせて変える */
   /** 画面のボタンの出し方：select = 球種を選んでいる（A=決定）、aim = 狙って投げる（A=投げる・B=球種）、それ以外はボタンを出さない */
@@ -112,6 +112,13 @@ export class BaseballScreen {
   private catchAim: [number, number] = [0, 0.75];
   private prevPhase = '';
   private introPa = -1;
+  /** 試合の始まりの合図の間（はじめの打席の前の、長めの待ち時間） */
+  private get opening(): boolean {
+    const g = this.game;
+    return g.phase === 'ready' && g.timer > BB.readyT && g.inning === 1 && g.half === 0 && g.pa === 0 && g.log.length === 0;
+  }
+  /** 試合開始の合図（プレイボール）を出したか */
+  private playballShown = false;
   private introT = 0;
   private tmpV = new THREE.Vector3();
   private cursorResets = 0;
@@ -542,8 +549,17 @@ export class BaseballScreen {
       this.cursorResets++;
     }
     this.prevPhase = g0.phase;
+    // 試合の始まり：プレイボールの合図（大きな文字・サイレン・歓声・大型ビジョン）
+    if (!this.playballShown && g0.phase === 'ready' && g0.inning === 1 && g0.half === 0 && g0.pa === 0 && g0.balls + g0.strikes === 0 && g0.log.length === 0) {
+      this.playballShown = true;
+      this.message('プレイボール！<small>PLAY BALL</small>', 'playball', 2);
+      this.hooks.sound('playball');
+      this.stadium.cheer(0.6);
+      this.boardBig = 'PLAY BALL!';
+      this.boardBigT = 2.4;
+    }
     // 打席に入るとき：打者と投手の、この試合の成績を出す（2.8秒）
-    if (g0.phase === 'ready' && !g0.finished && g0.pa !== this.introPa) {
+    if (g0.phase === 'ready' && !g0.finished && g0.pa !== this.introPa && !this.opening) {
       this.introPa = g0.pa;
       this.showIntro();
     }
@@ -619,6 +635,23 @@ export class BaseballScreen {
         const name = BB_RESULT_NAMES[e.r];
         const hit = e.r === 'single' || e.r === 'double' || e.r === 'triple' || e.r === 'homer' || e.r === 'walk' || e.r === 'hbp';
         const note = e.note ? `<small>${e.note}！</small>` : '';
+        if (e.walkoff) {
+          // サヨナラ：金色の大きな文字・長いファンファーレ・花火・観客総立ち・大型ビジョン
+          const wname = e.r === 'homer' ? 'ホームラン' : e.r === 'walk' ? '押し出し' : e.r === 'hbp' ? '押し出し死球' : hit ? 'ヒット' : '';
+          this.message(`サヨナラ${wname ? `<br>${wname}` : ''}！！${e.runs > 0 ? `<small>${e.runs}点！</small>` : ''}`, 'walkoff', 3.2);
+          this.hooks.sound('walkoff');
+          this.fireworks();
+          window.setTimeout(() => this.fireworks(), 700);
+          window.setTimeout(() => this.fireworks(), 1400);
+          this.stadium.cheer(1);
+          this.boardBig = 'SAYONARA!!';
+          this.boardBigT = 5;
+          const fl = this.ui.querySelector<HTMLElement>('.bb-flash')!;
+          fl.classList.remove('show');
+          void fl.offsetWidth;
+          fl.classList.add('show');
+          break;
+        }
         say(`${name}${e.r === 'homer' ? '！！' : hit ? '！' : ''}${note}${e.runs > 0 ? `<small>${e.runs}点！</small>` : ''}`, e.r === 'homer' ? 'homer' : hit ? 'hit' : 'out');
         // ホームランは大きなファンファーレと花火、点が入ったら明るいファンファーレ
         this.hooks.sound(e.r === 'homer' ? 'homer' : e.runs > 0 ? 'score' : hit ? 'cheer' : 'out');
@@ -641,12 +674,21 @@ export class BaseballScreen {
       }
       case 'change': {
         const g = this.game;
-        say(`${g.inning}回${g.half === 0 ? '表' : '裏'}`, 'change');
+        if (g.extraInning) {
+          // 延長戦：はじめの表は大きく知らせる
+          this.message(`延長${g.inning}回${g.half === 0 ? '表' : '裏'}<small>${g.half === 0 && g.inning === g.setup.innings + 1 ? '同点のため延長戦！' : 'EXTRA INNING'}</small>`, 'change extra', 2);
+          if (g.half === 0) {
+            this.stadium.cheer(0.6);
+            this.boardBig = 'EXTRA INNING';
+            this.boardBigT = 2.6;
+          }
+        } else say(`${g.inning}回${g.half === 0 ? '表' : '裏'}`, 'change');
         break;
       }
       case 'end': {
         const w = this.game.winner;
-        say(w < 0 ? '引き分け' : 'ゲームセット', 'change');
+        if (this.game.walkoff) this.message('サヨナラ勝ち！', 'walkoff', 3);
+        else say(w < 0 ? '引き分け' : 'ゲームセット', 'change');
         this.hooks.sound('end');
         break;
       }
@@ -912,11 +954,11 @@ export class BaseballScreen {
   }
   private speedT = 0;
 
-  private message(html: string, cls: string): void {
+  private message(html: string, cls: string, sec = 1.4): void {
     const el = this.ui.querySelector<HTMLElement>('.bb-msg')!;
     el.innerHTML = html;
     el.className = `bb-msg show ${cls}`;
-    this.msgT = 1.4;
+    this.msgT = sec;
   }
 
   /** 打つ側から見た球の進み方（はじめは少し速く、手元で少しゆっくり。0 と ホームベースに着く時は同じ） */
@@ -1586,8 +1628,9 @@ export class BaseballScreen {
       this.lastAimPa = paKey;
       this.selecting = true;
     }
-    const picking = role === 'pitch' && (g.phase === 'ready' || g.phase === 'aim') && this.selecting;
-    const key = [g.inning, g.half, g.pa, g.balls, g.strikes, g.outs, g.bases.join(), g.score.join(), role, g.phase, g.finished, picking, g.choice, g.choiceSkill, g.batSkill, g.setup.players.map((p) => `${g.skillsLeft(p.slot, 'pitch')}${g.skillsLeft(p.slot, 'bat')}`).join()].join('|');
+    // 試合の始まりの合図の間は、球種選びを出さない（合図の文字と重ならないように）
+    const picking = role === 'pitch' && (g.phase === 'ready' || g.phase === 'aim') && this.selecting && !this.opening;
+    const key = [this.opening, g.inning, g.half, g.pa, g.balls, g.strikes, g.outs, g.bases.join(), g.score.join(), role, g.phase, g.finished, picking, g.choice, g.choiceSkill, g.batSkill, g.setup.players.map((p) => `${g.skillsLeft(p.slot, 'pitch')}${g.skillsLeft(p.slot, 'bat')}`).join()].join('|');
     if (key === this.lastKey && !force) return;
     this.lastKey = key;
     // チームが2人以上なら「あなたのチーム」「相手チーム」（観戦なら先攻・後攻）

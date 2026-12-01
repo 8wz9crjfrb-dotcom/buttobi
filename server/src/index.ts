@@ -22,7 +22,7 @@ import {
   type ServerMsg,
 } from '../../src/shared/protocol';
 import { LAG_COMP_MAX, Sim } from '../../src/shared/sim';
-import { Baseball, BBCpu, PITCH_KINDS, type BBEvent, type PitchKind } from '../../src/shared/baseball';
+import { Baseball, BB, BBCpu, PITCH_KINDS, type BBEvent, type PitchKind } from '../../src/shared/baseball';
 import { isFriendHash, PIC_STAMP_COUNT } from '../../src/shared/social';
 import { MAX_BYTES, makeTransferCode, normalizeTransferCode, TransferBox } from './transfer';
 import { RANDOM_STAGE, resolveStage, STAGES } from '../../src/shared/stages';
@@ -700,6 +700,7 @@ export class Room extends DurableObject<Env> {
         l.rules = {
           mode: (['time', 'stamina', 'area', 'ball', 'crown', 'vault', 'bounty', 'coins', 'baseball'] as const).find((m) => m === r?.mode) ?? 'stock',
           innings: [1, 2, 3, 5].includes(Number(r?.innings)) ? Number(r.innings) : 2,
+          bbExtra: r?.bbExtra !== false,
           bbFirst: r?.bbFirst === 'a' || r?.bbFirst === 'b' ? r.bbFirst : 'random',
           bbStadium: r?.bbStadium === 'night' ? 'night' : 'day',
           crownGoal: [20, 30, 45].includes(Number(r?.crownGoal)) ? Number(r.crownGoal) : 30,
@@ -1053,6 +1054,7 @@ export class Room extends DurableObject<Env> {
       this.bb = new Baseball({
         players: setup.players.map((p) => ({ slot: p.slot, name: p.name, charId: p.charId, costume: p.costume, cpu: p.cpu, level: p.cpuLevel || 5, team: ((p.team ?? 0) + (flip ? 1 : 0)) % 2, color: (p.team ?? 0) % 2 })),
         innings: setup.rules.innings ?? 2,
+        extra: setup.rules.bbExtra === false ? 0 : BB.extraMax,
         seed: setup.seed,
       });
       for (const p of setup.players) if (!p.cpu) this.bb.remote.add(p.slot);

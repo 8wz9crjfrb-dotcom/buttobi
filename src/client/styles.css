@@ -6747,6 +6747,41 @@ table.rec td:first-child {
 .bb-msg.out {
   color: #c8cede;
 }
+/* 野球：試合開始の合図 */
+.bb-msg.playball {
+  color: #fff;
+  font-size: min(58px, 8vw);
+  letter-spacing: 2px;
+  animation: bb-playball 0.5s ease-out;
+}
+.bb-msg.playball small {
+  color: #ffd23f;
+  letter-spacing: 6px;
+}
+@keyframes bb-playball {
+  0% { transform: translate(-50%, -50%) scale(1.8); opacity: 0; }
+  60% { transform: translate(-50%, -50%) scale(0.95); opacity: 1; }
+  100% { transform: translate(-50%, -50%) scale(1); }
+}
+/* 野球：サヨナラ（金色で大きく、ゆれる） */
+.bb-msg.walkoff {
+  font-size: min(64px, 7.2vw);
+  color: #ffe066;
+  text-shadow: 0 3px 0 #7a4a00, 0 0 18px rgba(255, 190, 40, 0.9), 0 0 40px rgba(255, 120, 40, 0.6);
+  animation: bb-playball 0.45s ease-out, bb-walkoff 0.6s ease-in-out 0.45s infinite alternate;
+}
+.bb-msg.walkoff small {
+  color: #fff;
+  font-size: 26px;
+}
+@keyframes bb-walkoff {
+  from { transform: translate(-50%, -50%) scale(1) rotate(-2deg); }
+  to { transform: translate(-50%, -50%) scale(1.08) rotate(2deg); }
+}
+/* 野球：延長戦 */
+.bb-msg.extra {
+  color: #ffb36b;
+}
 .bb-help {
   position: absolute;
   bottom: calc(8px + var(--safe-b, 0px));

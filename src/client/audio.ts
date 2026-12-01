@@ -85,6 +85,20 @@ export class Sfx {
     this.burst(1.6, 0.3, 1600);
     setTimeout(() => this.burst(1.2, 0.25, 2200), 500);
   }
+  /** 野球：試合開始の合図（球場のサイレン「ウーーー」と歓声） */
+  playBall(): void {
+    this.tone(440, 0.35, 'sawtooth', 0.08, 660);
+    setTimeout(() => this.tone(660, 1.3, 'sawtooth', 0.08, 640), 330);
+    setTimeout(() => this.tone(1320, 1.3, 'sine', 0.05, 1280), 330);
+    setTimeout(() => this.burst(1.4, 0.25, 1700), 500);
+  }
+  /** 野球：サヨナラ（ホームランより長いファンファーレと大歓声が2回） */
+  walkoff(): void {
+    [523, 659, 784, 1047, 784, 1047, 1319, 1047, 1319, 1568].forEach((f, i) => setTimeout(() => this.tone(f, i === 9 ? 0.8 : 0.13, 'square', 0.13), i * 110));
+    this.burst(2, 0.32, 1600);
+    setTimeout(() => this.burst(1.8, 0.3, 2200), 700);
+    setTimeout(() => this.burst(1.6, 0.26, 1900), 1500);
+  }
   /** 野球：ホームラン確定の演出（キラッと上がっていく音） */
   homerSure(): void {
     this.tone(500, 0.5, 'sine', 0.18, 2200);
