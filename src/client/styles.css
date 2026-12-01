@@ -6921,6 +6921,10 @@ table.rec td:first-child {
   width: 16px;
   height: 16px;
 }
+/* ポーズなどの画面を開いている間は、右上の II（ポーズ）は出さない（もう一度押しても何も起きないので、「続ける」で戻る） */
+#app:has(#screens > .screen) #pause-btn {
+  display: none;
+}
 /* 野球：打つ番は画面全体をなぞれるが、右上の II（ポーズ）は押せるようにする */
 #app:has(.bb-ui) #pause-btn {
   z-index: 6;

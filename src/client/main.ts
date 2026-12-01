@@ -110,16 +110,21 @@ function unlockAudio(): void {
 }
 // iPhone は指を離したとき（touchend）でないと音を出せない版があるので、いろいろな操作で試す。キー・ゲームパッドだけの操作でも鳴るように
 for (const ev of ['pointerdown', 'touchend', 'click', 'keydown'] as const) document.addEventListener(ev, unlockAudio, { capture: true });
-// iPhone のマナーモード（消音スイッチ）でも、ゲームの音は鳴らす（対応しているブラウザだけ）
+// iPhone：ゲームの音は「動画・音楽の再生」ではなく「アプリの効果音」として扱ってもらう
+// （再生にすると、ダイナミックアイランドやロック画面に再生中として出てしまう）。対応しているブラウザだけ
 try {
   const nav = navigator as unknown as { audioSession?: { type: string } };
-  if (nav.audioSession) nav.audioSession.type = 'playback';
+  if (nav.audioSession) nav.audioSession.type = 'ambient';
 } catch {
   /* 対応していないときは何もしない */
 }
-// ほかのアプリから戻ってきたら、音をもう一度出せるようにする（だめなら次のタップで）
+// ほかのアプリやホーム画面に切りかえたら音を止め、戻ってきたらまた出す（だめなら次のタップで）
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && sfx.ctx && sfx.ctx.state !== 'running') void sfx.ctx.resume().catch(() => undefined);
+  const ctx = sfx.ctx;
+  if (!ctx) return;
+  if (document.hidden) {
+    if (ctx.state === 'running') void ctx.suspend().catch(() => undefined);
+  } else if (ctx.state !== 'running') void ctx.resume().catch(() => undefined);
 });
 
 const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
