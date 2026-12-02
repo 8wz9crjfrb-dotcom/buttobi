@@ -1743,5 +1743,5 @@ export const BB_RESULT_NAMES: Record<BBResult, string> = {
   strikeout: '三振',
   groundout: 'ゴロアウト',
   flyout: 'フライアウト',
-  lineout: 'ライナー',
+  lineout: 'ライナーアウト',
 };

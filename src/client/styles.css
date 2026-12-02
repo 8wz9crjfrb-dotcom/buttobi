@@ -6446,6 +6446,40 @@ table.rec td:first-child {
 .bb-teams b {
   font-size: 16px;
 }
+/* 点が入った：前の数字は上へ抜け、新しい数字が下からせり上がって金色に光る */
+.bb-teams b.roll {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  height: 1.25em;
+  line-height: 1.25em;
+  min-width: 0.7em;
+  text-align: right;
+}
+.bb-teams b.roll i {
+  display: block;
+  font-style: normal;
+}
+.bb-teams b.roll .old {
+  animation: bb-roll-old 0.45s ease-out 0.5s both;
+}
+.bb-teams b.roll .new {
+  position: absolute;
+  inset: 0;
+  animation: bb-roll-new 0.45s ease-out 0.5s both, bb-roll-glow 1.2s ease-out 0.95s both;
+}
+@keyframes bb-roll-old {
+  from { transform: translateY(0); opacity: 1; }
+  to { transform: translateY(-110%); opacity: 0; }
+}
+@keyframes bb-roll-new {
+  from { transform: translateY(110%); opacity: 0.2; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@keyframes bb-roll-glow {
+  0%, 60% { color: #ffd23f; text-shadow: 0 0 8px rgba(255, 210, 63, 0.9); }
+  100% { color: inherit; text-shadow: none; }
+}
 .bb-count {
   position: absolute;
   top: calc(8px + var(--safe-t));

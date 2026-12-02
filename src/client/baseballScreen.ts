@@ -1664,6 +1664,9 @@ export class BaseballScreen {
   }
 
   private lastKey = '';
+  /** 左上の点数表示：描き直すかどうかの目印と、前に出していた点数 */
+  private teamsKey = '';
+  private hudScore: [number, number] | null = null;
   private helpHtml = '';
   private helpAt = 0;
   private helpCount = new Map<string, number>();
@@ -1694,9 +1697,21 @@ export class BaseballScreen {
     const inn = this.ui.querySelector<HTMLElement>('.bb-inn')!;
     inn.textContent = `${g.inning}回${g.half === 0 ? '表' : '裏'}`;
     const col = (t: number) => '#' + TEAM_COLORS[this.teamColor(t)].toString(16).padStart(6, '0');
-    this.ui.querySelector<HTMLElement>('.bb-teams')!.innerHTML = [0, 1]
-      .map((t) => `<div class="${g.half === t ? 'atbat' : ''}" style="--tc:${col(t)}"><span>${esc(names[t])}</span><b>${g.score[t]}</b></div>`)
-      .join('');
+    // 点数：入ったほうは、前の数字が上へ抜けて新しい数字が下からせり上がる（大型ビジョンと同じ）。
+    // ほかの表示が変わっても動きが最初からにならないよう、名前・点数・攻撃中が変わったときだけ描き直す
+    const teamsKey = `${names.join()}|${g.score.join()}|${g.half}|${g.finished}`;
+    if (teamsKey !== this.teamsKey) {
+      this.teamsKey = teamsKey;
+      const prev = this.hudScore;
+      this.hudScore = [g.score[0], g.score[1]];
+      this.ui.querySelector<HTMLElement>('.bb-teams')!.innerHTML = [0, 1]
+        .map((t) => {
+          const up = prev && g.score[t] > prev[t];
+          const b = up ? `<b class="roll"><i class="old">${prev[t]}</i><i class="new">${g.score[t]}</i></b>` : `<b>${g.score[t]}</b>`;
+          return `<div class="${g.half === t && !g.finished ? 'atbat' : ''}" style="--tc:${col(t)}"><span>${esc(names[t])}</span>${b}</div>`;
+        })
+        .join('');
+    }
     const dots = (n: number, max: number, cls: string) => Array.from({ length: max }, (_, i) => `<i class="${i < n ? cls : ''}"></i>`).join('');
     this.ui.querySelector<HTMLElement>('.bb-bso')!.innerHTML = `<div><span>B</span>${dots(g.balls, 3, 'b')}</div><div><span>S</span>${dots(g.strikes, 2, 's')}</div><div><span>O</span>${dots(g.outs, 2, 'o')}</div>`;
     const bases = this.ui.querySelectorAll<HTMLElement>('.bb-bases i');
