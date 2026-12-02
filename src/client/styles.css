@@ -8027,14 +8027,15 @@ body.bb-flying #pause-btn {
 .help:has(> .hp-grid) {
   max-width: none;
 }
+/* 説明の長さがカードごとに違うので、格子ではなく2段組みで詰めて並べる（すき間ができないように） */
 .hp-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  columns: 2;
+  column-gap: 8px;
   margin-top: 8px;
-  align-items: start;
 }
 .hp-card {
+  break-inside: avoid;
+  margin-bottom: 8px;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 12px;
