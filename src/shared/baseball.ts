@@ -33,7 +33,7 @@ export const BB_STATS: Record<string, BBStats> = {
   gacha: { speed: 3, brk: 4, control: 2, meet: 2, power: 5, run: 1 },
   courier: { speed: 5, brk: 2, control: 3, meet: 4, power: 2, run: 5 },
   ai: { speed: 3, brk: 4, control: 5, meet: 3, power: 3, run: 3 },
-  trainer: { speed: 5, brk: 1, control: 2, meet: 2, power: 5, run: 4 },
+  trainer: { speed: 5, brk: 1, control: 2, meet: 2, power: 5, run: 2 },
   threeb: { speed: 3, brk: 3, control: 3, meet: 4, power: 3, run: 3 },
   menhera: { speed: 2, brk: 5, control: 3, meet: 3, power: 3, run: 2 },
 };
