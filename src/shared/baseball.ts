@@ -348,6 +348,8 @@ export interface BBSetup {
   innings: number;
   /** 延長戦：同点のときに足すイニングの上限（0・なし = 延長しない） */
   extra?: number;
+  /** 球場（広さ・フェンスの高さが変わる）。なし = いつもの球場 */
+  park?: string;
   seed: number;
 }
 
@@ -453,8 +455,12 @@ export class Baseball {
   /** サヨナラで終わった（最終回・延長の裏に後攻が勝ち越した） */
   walkoff = false;
 
+  /** 球場の広さ */
+  readonly park: BBPark;
+
   constructor(setup: BBSetup) {
     this.setup = setup;
+    this.park = bbPark(setup.park);
     this.rng = new Rng(setup.seed);
     for (let t = 0; t < 2; t++) this.lines[t] = [];
     for (const p of setup.players) {
@@ -1022,7 +1028,7 @@ export class Baseball {
   /** 打球からプレーを決めて、打球の画面にする */
   beginPlay(h: HitInit): void {
     const h0: HitInit = { x: h.x, y: h.y, z: h.z, vx: h.vx, vy: h.vy, vz: h.vz, spray: h.spray, launch: h.launch };
-    this.play = computePlay(++this.playNo, h0, this.bases, this.runners, this.batter.slot, this.batSkill === 'dash', this.outs, (slot) => bbRunK(this.setup.players.find((p) => p.slot === slot)?.charId ?? ''));
+    this.play = computePlay(++this.playNo, h0, this.bases, this.runners, this.batter.slot, this.batSkill === 'dash', this.outs, (slot) => bbRunK(this.setup.players.find((p) => p.slot === slot)?.charId ?? ''), this.park);
     this.playT = 0;
     this.phase = 'hit';
     this.timer = 0;
@@ -1039,7 +1045,7 @@ export class Baseball {
   get path(): number[] {
     const pl = this.play;
     if (!pl) return [];
-    if (!this.pathCache || this.pathCache.id !== pl.id) this.pathCache = { id: pl.id, p: ballPath(pl.h0).p };
+    if (!this.pathCache || this.pathCache.id !== pl.id) this.pathCache = { id: pl.id, p: ballPath(pl.h0, this.park).p };
     return this.pathCache.p;
   }
   /** 打球の、プレーが始まってから t フレーム後の位置 */
@@ -1070,7 +1076,7 @@ export class Baseball {
 
   /** フェンスまでの距離（打球の向きで変わる） */
   fenceAt(spray: number): number {
-    return fenceDist(spray);
+    return fenceDist(spray, this.park);
   }
 
   private setCall(c: BBCall): void {
@@ -1442,17 +1448,49 @@ export interface BBPlay {
   relayArrive?: number;
 }
 
+/** 球場の広さ：両翼・中堅までの距離（m）、これより高く越えればホームランになる高さ（m）、外野の守る位置の倍率 */
+export interface BBPark {
+  line: number;
+  center: number;
+  wall: number;
+  of: number;
+}
+export const BB_PARKS: Record<string, BBPark> = {
+  // トバセ・スタジアム（昼・ナイター）
+  day: { line: BB.fenceLine, center: BB.fenceCenter, wall: 2.5, of: 1 },
+  // トバセ・ハーバースタジアム：少し広い（外野も少し下がって守る）
+  bay: { line: 87, center: 104, wall: 2.5, of: 1.04 },
+  // レンガの球場：広さは同じで、外野の壁が高い
+  wall: { line: BB.fenceLine, center: BB.fenceCenter, wall: 4.5, of: 1 },
+};
+/** 選べる球場（ランダムはこの中から） */
+export const STADIUM_IDS = ['day', 'night', 'bay', 'wall'] as const;
+/** 球場の広さ（ナイターは昼と同じ） */
+export function bbPark(id?: string): BBPark {
+  return BB_PARKS[id === 'night' || !id ? 'day' : id] ?? BB_PARKS.day;
+}
+/** ランダムの球場を決める（試合の種から。サーバーと端末で同じになる） */
+export function resolveStadium(id: string | undefined, seed: number): string {
+  if ((STADIUM_IDS as readonly string[]).includes(id ?? '')) return id!;
+  return STADIUM_IDS[((seed >>> 4) >>> 0) % STADIUM_IDS.length];
+}
+/** 球場に合わせた守備位置（外野は球場の広さに合わせて下がる） */
+export function fieldPos(park: BBPark = BB_PARKS.day): typeof FIELD_POS {
+  if (park.of === 1) return FIELD_POS;
+  return FIELD_POS.map((f, i) => (i >= 6 ? { ...f, x: f.x * park.of, z: f.z * park.of } : f));
+}
+
 /** フェンスまでの距離（打球の向きで変わる） */
-export function fenceDist(spray: number): number {
+export function fenceDist(spray: number, park: BBPark = BB_PARKS.day): number {
   const t = Math.min(1, Math.abs(spray) / BB.foulDeg);
-  return BB.fenceCenter + (BB.fenceLine - BB.fenceCenter) * t;
+  return park.center + (park.line - park.center) * t;
 }
 
 /**
  * 打球の通り道（1フレームごとの x, y, z を順に並べたもの）。空気抵抗・はね返り・転がり・フェンスに当たってはね返るまで。
  * サーバーと端末で同じ計算をするので、同じ打球なら同じ道になる。land = 最初に地面に落ちたフレーム、homer = フェンスを越えたフレーム
  */
-export function ballPath(h: HitInit, frames = 600): { p: number[]; land: number; homer: number } {
+export function ballPath(h: HitInit, park: BBPark = BB_PARKS.day, frames = 600): { p: number[]; land: number; homer: number } {
   const p: number[] = [h.x, h.y, h.z];
   let x = h.x;
   let y = h.y;
@@ -1467,7 +1505,8 @@ export function ballPath(h: HitInit, frames = 600): { p: number[]; land: number;
   let land = -1;
   let homer = -1;
   const dt = 1 / 60;
-  const fence = fenceDist(h.spray);
+  const fence = fenceDist(h.spray, park);
+  const wall = park.wall;
   const foul = Math.abs(h.spray) > BB.foulDeg;
   for (let t = 1; t <= frames; t++) {
     const sp = Math.hypot(vx, vy, vz);
@@ -1480,9 +1519,9 @@ export function ballPath(h: HitInit, frames = 600): { p: number[]; land: number;
     y += vy * dt;
     z += vz * dt;
     const dist = Math.hypot(x, z);
-    if (land < 0 && homer < 0 && !foul && z > 0 && dist >= fence && y > 2.5) homer = t;
+    if (land < 0 && homer < 0 && !foul && z > 0 && dist >= fence && y > wall) homer = t;
     // フェンスに当たったら、はね返る（越えていない球）
-    if (homer < 0 && !foul && dist >= fence && y <= 2.5) {
+    if (homer < 0 && !foul && dist >= fence && y <= wall) {
       const nx = x / dist;
       const nz = z / dist;
       const vn = vx * nx + vz * nz;
@@ -1515,14 +1554,15 @@ export function ballPath(h: HitInit, frames = 600): { p: number[]; land: number;
  * 打球から、守備（だれがいつどこで捕るか）・送球・走塁・結果を決める。
  * bases・runners = 打つ前の塁の状態、batterSlot = 打った人、dash = 「快足」（走るのが速い）
  */
-export function computePlay(id: number, h0: HitInit, bases: boolean[], runners: number[], batterSlot: number, dash: boolean, outs = 0, runK: (slot: number) => number = () => 1): BBPlay {
-  const play = computePlayInner(id, h0, bases, runners, batterSlot, dash, outs, runK);
+export function computePlay(id: number, h0: HitInit, bases: boolean[], runners: number[], batterSlot: number, dash: boolean, outs = 0, runK: (slot: number) => number = () => 1, park: BBPark = BB_PARKS.day): BBPlay {
+  const play = computePlayInner(id, h0, bases, runners, batterSlot, dash, outs, runK, park);
   // 走る人ごとの速さ（m/秒）。画面で走る姿もこの速さで動かす
   for (const r of play.runners) r.v = BB.runV * (dash ? 1.15 : 1) * runK(r.slot);
   return play;
 }
-function computePlayInner(id: number, h0: HitInit, bases: boolean[], runners: number[], batterSlot: number, dash: boolean, outs: number, runK: (slot: number) => number): BBPlay {
-  const { p, land, homer } = ballPath(h0);
+function computePlayInner(id: number, h0: HitInit, bases: boolean[], runners: number[], batterSlot: number, dash: boolean, outs: number, runK: (slot: number) => number, park: BBPark): BBPlay {
+  const { p, land, homer } = ballPath(h0, park);
+  const FIELD_POS = fieldPos(park);
   const n = p.length / 3;
   const at = (t: number) => {
     const i = Math.min(n - 1, Math.max(0, t)) * 3;

@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { CHARACTERS, getCharacter, TEAM_COLORS } from '../shared/characters';
 import { defaultCostume } from '../shared/costumes';
-import { Baseball, bbLine, bbMvp, BASES, BAT_SKILLS, BB, FIELD_POS, bbHand, handText, skillBase, type BBPlay, BBCpu, BB_RESULT_NAMES, bbRep, bbStats, pitchKmh, pitchShift, PITCH_KINDS, PITCH_NAMES, PITCH_SKILLS, type BBPlayer, type BBSetup, type PitchKind } from '../shared/baseball';
+import { Baseball, bbLine, bbMvp, BASES, BAT_SKILLS, BB, FIELD_POS, fieldPos, STADIUM_IDS, bbHand, handText, skillBase, type BBPlay, BBCpu, BB_RESULT_NAMES, bbRep, bbStats, pitchKmh, pitchShift, PITCH_KINDS, PITCH_NAMES, PITCH_SKILLS, type BBPlayer, type BBSetup, type PitchKind } from '../shared/baseball';
 import { BTN_A, BTN_B } from '../shared/types';
 import type { InputState, ViewFighter } from '../shared/types';
 import { FighterModel, batGeometry, batStyle, type BBAnim } from './fighterModel';
@@ -15,9 +15,10 @@ type BoardScene = Pick<StadiumBoard, 'big' | 'bigStyle' | 'sub' | 'ribbon' | 'he
 
 /** 野球のスタジアム（種類はあとで増やす） */
 export const STADIUMS: { id: string; name: string; desc: string; thumb: string }[] = [
+  { id: 'random', name: 'ランダム', desc: 'どの球場になるかお楽しみ', thumb: 'linear-gradient(135deg, #7cc4ff 0 25%, #0a1230 25% 50%, #ff9e5e 50% 75%, #a0503c 75%)' },
   { id: 'day', name: 'トバセ・スタジアム', desc: '昼の屋外球場', thumb: 'linear-gradient(#7cc4ff 0 45%, #2f8f3a 45% 75%, #c98a4b 75%)' },
   { id: 'night', name: 'トバセ・スタジアム（ナイター）', desc: '照明が光る夜の球場', thumb: 'radial-gradient(circle at 20% 18%, #fffbe0 0 4%, transparent 5%), radial-gradient(circle at 80% 18%, #fffbe0 0 4%, transparent 5%), linear-gradient(#0a1230 0 45%, #2c8a3c 45% 75%, #b8844f 75%)' },
-  { id: 'bay', name: '（仮）海沿いの球場', desc: '夕方の海沿い。少し広い', thumb: 'linear-gradient(#7a4c9c 0 30%, #ff9e5e 30% 45%, #2c5f8a 45% 55%, #2c8a3c 55% 80%, #b8844f 80%)' },
+  { id: 'bay', name: 'トバセ・ハーバースタジアム', desc: '海沿いの少し広い球場', thumb: 'linear-gradient(#7a4c9c 0 30%, #ff9e5e 30% 45%, #2c5f8a 45% 55%, #2c8a3c 55% 80%, #b8844f 80%)' },
   { id: 'wall', name: '（仮）レンガの球場', desc: '外野に高いレンガの壁', thumb: 'linear-gradient(#9fd4ff 0 40%, #a0503c 40% 55%, #2c8a3c 55% 80%, #b8844f 80%)' },
 ];
 
@@ -172,10 +173,9 @@ export class BaseballScreen {
     // ---- 球場（空・街・芝・内野・フェンス・スタンドと観客・大型ビジョン・照明は stadium.ts）
     const s = this.scene;
     // 空の色・霧・光は球場ごと（ナイターは、空からの光を弱くして、照明塔からの白い光で照らす）
-    const kind = (STADIUMS.some((x) => x.id === stadiumId) ? stadiumId : 'day') as StadiumKind;
+    const kind = ((STADIUM_IDS as readonly string[]).includes(stadiumId) ? stadiumId : 'day') as StadiumKind;
     stadiumLighting(s, kind);
-    // （見た目の確認用：海の球場は少し広く。あとで計算部分の広さに置きかえる）
-    this.stadium = new Stadium(s, (deg) => this.game.fenceAt(deg) * (kind === 'bay' ? 1.04 : 1), BB.foulDeg, kind);
+    this.stadium = new Stadium(s, (deg) => this.game.fenceAt(deg), BB.foulDeg, kind);
     const add = <T extends THREE.Object3D>(o: T): T => {
       s.add(o);
       if (o instanceof THREE.Mesh) this.disposables.push(o.geometry, o.material as THREE.Material);
@@ -1153,7 +1153,7 @@ export class BaseballScreen {
 
   /** プレー中の守備の位置（打球へ走る・塁に入る）。t = プレーが始まってからのフレーム */
   private fielderAt(pl: BBPlay | null, i: number, t: number): { x: number; z: number; run: boolean } {
-    const home = FIELD_POS[i];
+    const home = fieldPos(this.game.park)[i];
     if (!pl || pl.kind === 'homer' || pl.kind === 'foul') return { x: home.x, z: home.z, run: false };
     const toward = (tx: number, tz: number, t0: number, t1: number) => {
       const k = t1 <= t0 ? 1 : Math.max(0, Math.min(1, (t - t0) / (t1 - t0)));

@@ -17,7 +17,7 @@ import { FighterModel, fxTexture, type FaceKind, type FaceMouth } from './fighte
 import { buildStageScene, makeSkyTexture, type BuiltStage } from './stageScene';
 import { PropRenderer } from './props';
 import { Stadium, stadiumLighting, type StadiumKind } from './stadium';
-import { BB, fenceDist } from '../shared/baseball';
+import { BB, bbPark, fenceDist } from '../shared/baseball';
 
 export type Quality = 'low' | 'high';
 
@@ -738,7 +738,7 @@ export class GameRenderer {
     const kind = id as StadiumKind;
     const scene = new THREE.Scene();
     stadiumLighting(scene, kind);
-    const st = new Stadium(scene, (deg) => fenceDist(deg), BB.foulDeg, kind);
+    const st = new Stadium(scene, (deg) => fenceDist(deg, bbPark(kind)), BB.foulDeg, kind);
     // ホームベースの後ろ・高い所から、内野と外野スタンド・大型ビジョンまで
     const cam = new THREE.PerspectiveCamera(52, 16 / 9, 0.5, 700);
     cam.position.set(0, 26, -30);

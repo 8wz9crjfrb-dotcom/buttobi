@@ -1,5 +1,5 @@
 // 野球（CPUと1対1）の計算が意図どおりに動くかを確かめる
-import { Baseball, BBCpu, BB, zoneOut, hitsBatter, bbRep, pitchShift, bbStats, ballPath, computePlay, bbRunK, bbLine, bbMvp, FIELD_POS, type HitInit, type BBSetup, type PitchKind } from '../src/shared/baseball';
+import { Baseball, BBCpu, BB, BB_PARKS, bbPark, resolveStadium, STADIUM_IDS, fieldPos, zoneOut, hitsBatter, bbRep, pitchShift, bbStats, ballPath, computePlay, bbRunK, bbLine, bbMvp, FIELD_POS, type HitInit, type BBSetup, type PitchKind } from '../src/shared/baseball';
 import { BTN_A, type InputState } from '../src/shared/types';
 
 let fail = 0;
@@ -222,6 +222,32 @@ const pitchAt = (x: number, y: number) => (g: Baseball) => {
   check('長打：深い当たりなら1塁の走者がヒットで3塁まで進むことがある', firstToThird > 0, `${firstToThird}本`);
   check('長打：打者が2塁まで行ける当たりがある', doubles > 0, `${doubles}本`);
   check('長打：打者は前の走者を追い越さない', passed === 0, `${passed}`);
+}
+// ---- 球場：広さ・壁の高さでホームランが変わる。ランダムはサーバーと端末で同じ球場
+{
+  const hit = (speed: number, launch: number, spray: number): HitInit => {
+    const la = (launch * Math.PI) / 180;
+    const sa = (spray * Math.PI) / 180;
+    return { x: 0, y: 0.8, z: 0.3, vx: Math.cos(la) * Math.sin(sa) * speed, vy: Math.sin(la) * speed, vz: Math.cos(la) * Math.cos(sa) * speed, spray, launch };
+  };
+  const count = (park: string) => {
+    let n = 0;
+    for (let sp = 30; sp <= 46; sp += 1) for (let la = 14; la <= 40; la += 2) for (let sa = -40; sa <= 40; sa += 4) if (ballPath(hit(sp, la, sa), bbPark(park)).homer >= 0) n++;
+    return n;
+  };
+  const day = count('day');
+  const bay = count('bay');
+  const wall = count('wall');
+  check('球場：ハーバースタジアム（広い）はホームランが少ない', bay < day * 0.95, `${bay} / ${day}`);
+  check('球場：レンガの壁（高い）はホームランが少ない', wall < day * 0.95, `${wall} / ${day}`);
+  check('球場：ナイターは昼と同じ広さ', bbPark('night') === BB_PARKS.day && count('night') === day);
+  check('球場：広い球場では外野が下がって守る', fieldPos(bbPark('bay'))[7].z > fieldPos(bbPark('day'))[7].z && fieldPos(bbPark('bay'))[2].z === fieldPos(bbPark('day'))[2].z);
+  const seen = new Set<string>();
+  for (let seed = 0; seed < 400; seed++) seen.add(resolveStadium('random', seed));
+  check('球場：ランダムは4つの球場のどれかになる', seen.size === STADIUM_IDS.length, [...seen].join(','));
+  check('球場：同じ試合の種なら同じ球場（サーバーと端末で同じ）', resolveStadium('random', 12345) === resolveStadium('random', 12345) && resolveStadium('bay', 1) === 'bay' && resolveStadium(undefined, 7) === resolveStadium('random', 7));
+  const g = new Baseball({ ...setup(1), park: 'bay' });
+  check('球場：試合のフェンスまでの距離が球場に合う', g.fenceAt(0) === 104 && g.fenceAt(45) === 87);
 }
 // ---- 打球と守備：ゴロははねる。守備が捕ってアウト・抜ければヒット・フェンスを越えればホームラン
 {

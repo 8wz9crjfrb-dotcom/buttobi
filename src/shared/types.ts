@@ -159,8 +159,8 @@ export interface MatchRules {
   bbFirst?: 'random' | 'a' | 'b';
   /** 野球（CPU戦）：1チームの人数（1〜3） */
   bbSize?: number;
-  /** 野球：スタジアム（day = 昼、night = ナイター） */
-  bbStadium?: 'day' | 'night';
+  /** 野球：スタジアム（day = 昼、night = ナイター、bay = ハーバー、wall = レンガの壁、random = ランダム） */
+  bbStadium?: string;
 }
 
 /** 体力制のHP（未指定のとき） */

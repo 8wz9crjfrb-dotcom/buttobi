@@ -42,7 +42,7 @@ export interface StadiumBoard {
 export type StadiumKind = 'day' | 'night' | 'bay' | 'wall';
 /** 外野フェンスの高さ（m）。wall は高い壁 */
 export function fenceHeight(kind: StadiumKind): number {
-  return kind === 'wall' ? 6.4 : 3.2;
+  return kind === 'wall' ? 5.2 : 3.2;
 }
 
 /** 球場ごとの空の色・霧・光（試合の画面と、選ぶ画面の小さな画像で同じにする） */

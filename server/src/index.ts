@@ -22,7 +22,7 @@ import {
   type ServerMsg,
 } from '../../src/shared/protocol';
 import { LAG_COMP_MAX, Sim } from '../../src/shared/sim';
-import { Baseball, BB, BBCpu, PITCH_KINDS, type BBEvent, type PitchKind } from '../../src/shared/baseball';
+import { Baseball, BB, BBCpu, resolveStadium, STADIUM_IDS, PITCH_KINDS, type BBEvent, type PitchKind } from '../../src/shared/baseball';
 import { isFriendHash, PIC_STAMP_COUNT } from '../../src/shared/social';
 import { MAX_BYTES, makeTransferCode, normalizeTransferCode, TransferBox } from './transfer';
 import { RANDOM_STAGE, resolveStage, STAGES } from '../../src/shared/stages';
@@ -702,7 +702,7 @@ export class Room extends DurableObject<Env> {
           innings: [1, 2, 3, 5].includes(Number(r?.innings)) ? Number(r.innings) : 2,
           bbExtra: r?.bbExtra !== false,
           bbFirst: r?.bbFirst === 'a' || r?.bbFirst === 'b' ? r.bbFirst : 'random',
-          bbStadium: r?.bbStadium === 'night' ? 'night' : 'day',
+          bbStadium: (STADIUM_IDS as readonly string[]).includes(r?.bbStadium ?? '') ? r!.bbStadium : 'random',
           crownGoal: [20, 30, 45].includes(Number(r?.crownGoal)) ? Number(r.crownGoal) : 30,
           vaultHp: [250, 400, 600].includes(Number(r?.vaultHp)) ? Number(r.vaultHp) : 400,
           vaultGoal: [3, 5, 7].includes(Number(r?.vaultGoal)) ? Number(r.vaultGoal) : 3,
@@ -1056,6 +1056,7 @@ export class Room extends DurableObject<Env> {
         innings: setup.rules.innings ?? 2,
         extra: setup.rules.bbExtra === false ? 0 : BB.extraMax,
         seed: setup.seed,
+        park: resolveStadium(setup.rules.bbStadium, setup.seed),
       });
       for (const p of setup.players) if (!p.cpu) this.bb.remote.add(p.slot);
       this.bbCpu = new BBCpu(setup.seed);

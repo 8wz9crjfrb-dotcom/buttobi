@@ -48,7 +48,7 @@ import { claimLogin, recordBaseballWin, DUP_REFUND, GACHA_COST, LOGIN_REWARDS, l
 const URSP = '<i class="ur-sp" aria-hidden="true"></i>';
 import { COSTUMES, GACHA_COSTUMES, getCostume, rarityName } from '../shared/costumes';
 import { BaseballScreen, STADIUMS, type BBPadState } from './baseballScreen';
-import { BAT_SKILLS, BB, bbLine, bbMvp, bbRep, bbStats, handText, PITCH_NAMES, PITCH_SKILLS, type Baseball } from '../shared/baseball';
+import { BAT_SKILLS, BB, bbLine, resolveStadium, bbMvp, bbRep, bbStats, handText, PITCH_NAMES, PITCH_SKILLS, type Baseball } from '../shared/baseball';
 
 registerServiceWorker();
 preventZoomGestures();
@@ -446,12 +446,14 @@ function resetPadAfterBaseball(): void {
  * CPU戦の野球。cpus の前から (人数-1) 人が味方、残りが相手（1チームの人数 = (cpus.length + 1) / 2）。
  * 打順はチームの中で順番に回り、ピッチャーはイニングごとに交代する
  */
-function startBaseball(me: MatchSetup['players'][number], cpus: MatchSetup['players'][number][], innings: number, first: MatchRules['bbFirst'] = 'random', stadium = settings.stadiumId ?? 'day', extra = settings.rules.bbExtra !== false): void {
+function startBaseball(me: MatchSetup['players'][number], cpus: MatchSetup['players'][number][], innings: number, first: MatchRules['bbFirst'] = 'random', stadium = settings.stadiumId ?? 'random', extra = settings.rules.bbExtra !== false): void {
   bbLast = { me, cpus, innings, first, stadium, extra };
   const size = Math.max(1, Math.ceil((cpus.length + 1) / 2));
   // 先攻・後攻（ランダムなら毎試合ランダム）
   const meFirst = first === 'a' ? true : first === 'b' ? false : Math.random() < 0.5;
   const seed = (Math.random() * 1e9) | 0;
+  // ランダムの球場は、試合ごとに決める（「もう一度」でも選び直す）
+  const park = resolveStadium(stadium, seed);
   openBaseball(
     {
       players: [
@@ -461,16 +463,19 @@ function startBaseball(me: MatchSetup['players'][number], cpus: MatchSetup['play
       innings,
       extra: extra ? BB.extraMax : 0,
       seed,
+      park,
     },
     0,
     false,
-    stadium,
+    park,
   );
 }
 
 /** オンラインの野球（試合はサーバーが進め、この端末は届いた状態を表示する。mySlot = -1 は観戦） */
 let bbOnline = false;
 function startOnlineBaseball(setup: MatchSetup, mySlot: number): void {
+  // 球場（ランダムなら試合の種から。サーバーと同じ球場になる）
+  const park = resolveStadium(setup.rules.bbStadium, setup.seed);
   openBaseball(
     {
       // サーバーと同じく、青が先攻（ランダムで入れかえ）のときはチームの番号を入れかえる（色はロビーのまま）
@@ -482,10 +487,11 @@ function startOnlineBaseball(setup: MatchSetup, mySlot: number): void {
       innings: setup.rules.innings ?? 2,
       extra: setup.rules.bbExtra === false ? 0 : BB.extraMax,
       seed: setup.seed,
+      park,
     },
     mySlot,
     true,
-    setup.rules.bbStadium ?? 'day',
+    park,
   );
 }
 
@@ -2011,17 +2017,19 @@ function stageCards(selected: string): string {
   }).join('')}</div>`;
 }
 
-/** 野球のスタジアム（今は1つ。種類はあとで増やす） */
+/** 野球のスタジアム（先頭はランダム）。名前は見切れないよう2行まで折り返す */
 function stadiumCards(selected: string | undefined): string {
   const cur = STADIUMS.some((s) => s.id === selected) ? selected : STADIUMS[0].id;
-  return `<div class="stages">${STADIUMS.map(
+  return `<div class="stages stadiums">${STADIUMS.map(
     (s) => `<div class="stage-card ${s.id === cur ? 'on' : ''}" data-stadium="${s.id}">
       <div class="thumb" style="background:${s.thumb}">${(() => {
+        // ランダムは「？」の絵
+        if (s.id === 'random') return '<span class="rnd-q">？</span>';
         // 実際の球場を描いた画像（作り済みならすぐ出す）
         const done = renderer.cachedThumbnail(`bb-${s.id}`);
         return done ? `<img alt="" src="${done}"/>` : `<img alt="" data-stadium-thumb="${s.id}"/>`;
       })()}</div>
-      <div class="nm">${s.name}</div><div class="who">${s.desc}</div></div>`,
+      <div class="nm">${s.name.replace(/・/g, '・<wbr>').replace(/（/g, '<wbr>（')}</div><div class="who">${s.desc}</div></div>`,
   ).join('')}</div>`;
 }
 
@@ -2619,7 +2627,7 @@ function showLocalRules(): void {
   showScreen(
     `<h2>CPUと対戦：<span data-hide="baseball">ステージ</span><span data-show="baseball">スタジアム</span>とルール <small class="h2-sub">使うキャラ：${getCharacter(settings.charId).name}</small></h2>
      ${ruleTabs(localRulesTab, [['stage', '<span data-hide="baseball">ステージ</span><span data-show="baseball">スタジアム</span>'], ...RULE_TABS.slice(1)])}
-     <div data-pane="stage"><div data-hide="baseball">${stageCards(settings.stageId)}</div><div data-show="baseball">${stadiumCards(settings.stadiumId)}</div></div>
+     <div data-pane="stage"><div data-hide="baseball">${stageCards(settings.stageId)}</div><div data-show="baseball">${stadiumCards(settings.stadiumId ?? 'random')}</div></div>
      <div data-pane="rule"><div class="setup-grid">${ruleControls(rules)}</div></div>
      <div data-pane="cpu">
        <div class="setup-grid">
@@ -2692,7 +2700,7 @@ function showLocalRules(): void {
           root.querySelectorAll('[data-stadium]').forEach((x) => x.classList.toggle('on', x === el));
           sfx.click();
           settings.stadiumId = el.dataset.stadium!;
-          rules.bbStadium = settings.stadiumId === 'night' ? 'night' : 'day';
+          rules.bbStadium = settings.stadiumId;
         }),
       );
       bindSeg(root, 'cpu', (v) => {
@@ -5317,7 +5325,7 @@ function showLobby(): void {
   const cpuOpts = Array.from({ length: maxCpu + 1 }, (_, i) => [i, String(i)] as [number, string]);
   const hostControls = isHost
     ? `${ruleTabs(lobbyTab, [['stage', '<span data-hide="baseball">ステージ</span><span data-show="baseball">スタジアム</span>'], ...LOBBY_TABS.slice(1)])}
-      <div data-pane="stage"><div data-hide="baseball">${stageCards(l.stageId)}</div><div data-show="baseball">${stadiumCards(l.rules.bbStadium)}</div></div>
+      <div data-pane="stage"><div data-hide="baseball">${stageCards(l.stageId)}</div><div data-show="baseball">${stadiumCards(l.rules.bbStadium ?? 'random')}</div></div>
       <div data-pane="fmt"><div class="setup-grid wide">
         <div class="opt opt-wide" data-show="baseball"><span class="muted">野球は赤・青の2チームで戦います（トーナメントにはできません）。自分の枠をタップするとチームを変えられます</span></div>
         <div class="opt opt-wide" data-hide="baseball">試合の進め方 ${seg('fmt', [['all', '全員で'], ['tour', 'トーナメント']], tourOn ? 'tour' : 'all')}</div>
@@ -5510,7 +5518,7 @@ function showLobby(): void {
           el.addEventListener('click', () => {
             root.querySelectorAll('[data-stadium]').forEach((x) => x.classList.toggle('on', x === el));
             sfx.click();
-            rules.bbStadium = el.dataset.stadium === 'night' ? 'night' : 'day';
+            rules.bbStadium = el.dataset.stadium;
             push();
           }),
         );
