@@ -7946,37 +7946,3 @@ body.bb-flying #pause-btn {
   transform: scale(1.06);
   filter: brightness(1.2);
 }
-
-/* タイトル画面：音が出せるようになるまでの案内（タップすると消える） */
-.sound-hint {
-  position: absolute;
-  top: calc(10px + var(--safe-t, 0px));
-  right: calc(16px + var(--safe-r, 0px));
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: rgba(20, 24, 44, 0.8);
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 700;
-  animation: sh-pulse 1.6s ease-in-out infinite;
-  transition: opacity 0.4s;
-}
-.sound-hint.on {
-  animation: none;
-  border-color: #4fd18b;
-}
-.sound-hint.gone {
-  opacity: 0;
-}
-.sh-ico {
-  font-size: 15px;
-}
-@keyframes sh-pulse {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.06); }
-}
