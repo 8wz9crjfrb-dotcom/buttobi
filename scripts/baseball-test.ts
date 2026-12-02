@@ -198,6 +198,31 @@ const pitchAt = (x: number, y: number) => (g: Baseball) => {
   const o = new Baseball(setup(1));
   check('試合の始まりは合図のぶん長く待つ', o.timer === BB.readyT + BB.openT);
 }
+// ---- 長打のとき、送球よりはっきり先に着けるなら、もう1つ先の塁まで進む（打者も走者も）。前の走者は追い越さない
+{
+  const hit = (speed: number, launch: number, spray: number): HitInit => {
+    const la = (launch * Math.PI) / 180;
+    const sa = (spray * Math.PI) / 180;
+    return { x: 0, y: 0.8, z: 0.3, vx: Math.cos(la) * Math.sin(sa) * speed, vy: Math.sin(la) * speed, vz: Math.cos(la) * Math.cos(sa) * speed, spray, launch };
+  };
+  let firstToThird = 0;
+  let doubles = 0;
+  let passed = 0;
+  for (let sp = 22; sp <= 46; sp += 2)
+    for (let la = -6; la <= 36; la += 3)
+      for (let sa = -40; sa <= 40; sa += 5) {
+        const pl = computePlay(1, hit(sp, la, sa), [true, false, false], [5, -1, -1], 0, false, 0);
+        if (pl.kind !== 'field') continue;
+        const r1 = pl.runners.find((r) => r.from === 0);
+        const bat = pl.runners.find((r) => r.from < 0)!;
+        if (pl.result === 'single' && r1 && r1.to === 2 && !r1.out) firstToThird++;
+        if (pl.result === 'double') doubles++;
+        if (r1 && !r1.out && !bat.out && bat.to >= r1.to && r1.to < 3) passed++;
+      }
+  check('長打：深い当たりなら1塁の走者がヒットで3塁まで進むことがある', firstToThird > 0, `${firstToThird}本`);
+  check('長打：打者が2塁まで行ける当たりがある', doubles > 0, `${doubles}本`);
+  check('長打：打者は前の走者を追い越さない', passed === 0, `${passed}`);
+}
 // ---- 打球と守備：ゴロははねる。守備が捕ってアウト・抜ければヒット・フェンスを越えればホームラン
 {
   const hit = (speed: number, launch: number, spray: number): HitInit => {

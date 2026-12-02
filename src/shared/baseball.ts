@@ -276,7 +276,7 @@ export const BB = {
   /** 走者の速さ（m/秒）と、打ってから走り出すまで（フレーム）、次の塁を狙うときの余裕（フレーム） */
   runV: 7.4,
   runStart: 15,
-  safeMargin: 40,
+  safeMargin: 20,
   /** 塁にいた走者が、送球より遅れてもこれ（フレーム）までなら次の塁へ突っ込む（際どいプレーで刺せることがある） */
   runnerDare: 10,
   /** ダブルプレーで、塁で捕ってから1塁へ投げるまで（フレーム） */
@@ -1666,6 +1666,8 @@ function computePlayInner(id: number, h0: HitInit, bases: boolean[], runners: nu
     let ahead = 4;
     for (const r of play.runners) {
       while (r.to > r.from + 1 && arrive(r.from, r.to) - tThrow(r.to) > BB.runnerDare) r.to--;
+      // 送球よりはっきり先に着けるなら、もう1つ先の塁までねらう（深い当たりで1塁の走者が3塁まで、など）
+      while (r.to < 3 && arrive(r.from, r.to + 1) + BB.safeMargin < tThrow(r.to + 1)) r.to++;
       if (ahead < 3 && r.to >= ahead) r.to = Math.max(r.from, ahead - 1);
       ahead = r.to;
     }
