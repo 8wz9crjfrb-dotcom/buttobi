@@ -608,7 +608,7 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8, skill = false) => {
   // 犠牲フライ：3塁走者がいてセンターへの深いフライ
   const sf = computePlay(9, hit(34, 40, 0), [false, false, true], [-1, -1, 5], 0, false, 0);
   check('タッチアップ：3塁走者が深いフライでホームへかえる（犠牲フライ）', sf.result === 'flyout' && sf.runners.some((r) => r.from === 2 && r.to === 3 && !r.out), `${sf.result} ${sf.note ?? ''}`);
-  // タッチアップ：外野フライをまとめて調べる（走れそうなら走る・刺されない・2アウトでは走らない・前の走者が走らないと走れない）
+  // タッチアップ：外野フライをまとめて調べる（走れそうなら走る・刺されるのは1割くらい・2アウトでは走らない・前の走者が走らないと走れない）
   {
     let fly = 0, tag3 = 0, safe3 = 0, two = 0, blocked = 0;
     for (let sp = 24; sp <= 46; sp += 2)
@@ -628,7 +628,7 @@ const throwNow = (g: Baseball, kind: string, x = 0, y = 0.8, skill = false) => {
           if (c.runners.some((x) => x.from === 1) && !c.runners.some((x) => x.from === 2)) blocked++;
         }
     check('タッチアップ：外野フライの半分くらいで3塁走者が走る', tag3 / fly > 0.4 && tag3 / fly < 0.7, `${Math.round((tag3 / fly) * 100)}%`);
-    check('タッチアップ：走れそうなときだけ走るので、刺されない', safe3 === tag3, `${safe3}/${tag3}`);
+    check('タッチアップ：走っても刺されるのは1割くらい', (tag3 - safe3) / tag3 > 0.05 && (tag3 - safe3) / tag3 < 0.15, `${tag3 - safe3}/${tag3}`);
     check('タッチアップ：2アウトなら走らない', two === 0);
     check('タッチアップ：先の塁の走者が走らないと、後ろの走者も走れない', blocked === 0);
   }
