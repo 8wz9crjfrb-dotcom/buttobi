@@ -103,6 +103,8 @@ export class GameRenderer {
     canvas.insertAdjacentElement('afterend', this.blackout);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // 配信スタジオの弾幕をモニターの中だけに見せる（材質ごとの切り取り）
+    this.renderer.localClippingEnabled = true;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.5, 200);

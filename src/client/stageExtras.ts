@@ -253,71 +253,7 @@ export function addStageExtras(kit: Kit): void {
       });
       break;
     }
-    // ------------------------------------------------ 配信スタジオ：コメントが流れる・視聴者数。撃墜でコメントと視聴者数が一気に増える
-    case 'studio': {
-      const words = ['ナイス！', 'うますぎ', 'ｗｗｗ', 'ぶっとんだｗ', 'つよい', '神回', 'きたー！', 'おつ！', '草', 'それはずるいｗ', '8888', 'GG'];
-      const cTex = kit.tex(1024, 256, (g) => {
-        g.clearRect(0, 0, 1024, 256);
-        g.font = 'bold 30px sans-serif';
-        g.textBaseline = 'middle';
-        g.lineJoin = 'round';
-        g.lineWidth = 6;
-        g.strokeStyle = 'rgba(40,20,60,0.85)';
-        for (let i = 0; i < 18; i++) {
-          const x = Math.random() * 940;
-          const y = 20 + ((i * 53) % 230);
-          g.strokeText(words[i % words.length], x, y);
-          g.fillStyle = ['#ffffff', '#ffe066', '#ff9ad5', '#9fe8ff'][i % 4];
-          g.fillText(words[i % words.length], x, y);
-        }
-      });
-      cTex.wrapS = cTex.wrapT = THREE.RepeatWrapping;
-      const comments = kit.plane(44, 6.5, kit.basic(0xffffff, { map: cTex, transparent: true, depthWrite: false, opacity: 0.6 }), cx, top + 7.5, -9.5);
-      comments.renderOrder = -1;
-      let speed = 0.05;
-      let boost = 0;
-      kit.anim((_t, dt) => {
-        boost = Math.max(0, boost - dt);
-        cTex.offset.x += (speed + boost * 0.12) * dt;
-      });
-      // 視聴者数（右上の小さな札）
-      const vc = document.createElement('canvas');
-      vc.width = 256;
-      vc.height = 64;
-      const vg = vc.getContext('2d')!;
-      const vTex = kit.track(new THREE.CanvasTexture(vc));
-      vTex.colorSpace = THREE.SRGBColorSpace;
-      kit.plane(5, 1.25, kit.basic(0xffffff, { map: vTex, transparent: true }), cx + w / 2 - 3, top + 4.2, -8.5);
-      let viewers = 1200 + Math.floor(Math.random() * 400);
-      let shown = -1;
-      const draw = () => {
-        vg.clearRect(0, 0, 256, 64);
-        vg.fillStyle = 'rgba(20,20,30,0.75)';
-        vg.fillRect(0, 0, 256, 64);
-        vg.fillStyle = '#ff3b5c';
-        vg.beginPath();
-        vg.arc(28, 32, 10, 0, Math.PI * 2);
-        vg.fill();
-        vg.fillStyle = '#ffffff';
-        vg.font = 'bold 30px sans-serif';
-        vg.textBaseline = 'middle';
-        vg.fillText(`${viewers.toLocaleString()}人`, 50, 34);
-        vTex.needsUpdate = true;
-      };
-      kit.anim((t) => {
-        const s = Math.floor(t);
-        if (s === shown) return;
-        shown = s;
-        viewers += Math.floor((Math.random() - 0.4) * 12);
-        draw();
-      });
-      on((k) => {
-        boost = k === 'ko' ? 3 : 1;
-        viewers += k === 'ko' ? 300 + Math.floor(Math.random() * 500) : 40;
-        draw();
-      });
-      break;
-    }
+    // 配信スタジオの視聴者数と弾幕は、ステージのモニターの中で作る（stageScene.ts）
     // ------------------------------------------------ ネオン商店街：雨と湯気。撃墜で看板の光が一斉に強くなる
     case 'arcade': {
       if (high) {

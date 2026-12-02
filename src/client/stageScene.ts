@@ -854,8 +854,10 @@ function buildStudio(kit: Kit): void {
     }
   }, [3, 3]);
   kit.plane(120, 46, kit.toon(0xffffff, { map: panel }), cx, 8, -12);
-  // 大きなモニター：「LIVE」と視聴者数、流れるコメント
-  const screen = kit.tex(1024, 576, (g) => {
+  // 大きなモニター：「LIVE」と視聴者数（数字は動く）、流れるコメント（弾幕）
+  let viewers = 12000 + Math.floor(kit.rnd() * 900);
+  const drawScreen = (g: CanvasRenderingContext2D) => {
+    g.textAlign = 'left';
     const grad = g.createLinearGradient(0, 0, 1024, 576);
     grad.addColorStop(0, '#ffb3d6');
     grad.addColorStop(1, '#b9a3ff');
@@ -880,14 +882,105 @@ function buildStudio(kit: Kit): void {
     g.arc(272, 72, 8, 0, Math.PI * 2);
     g.fill();
     g.fillStyle = '#fff';
-    g.fillText('12,345 人が視聴中', 304, 86);
+    g.fillText(`${viewers.toLocaleString()} 人が視聴中`, 304, 86);
     g.font = `900 120px ${FONT}`;
     g.textAlign = 'center';
     g.fillStyle = 'rgba(255,255,255,0.9)';
     g.fillText('ぶっとび配信', 400, 330);
     g.font = `700 44px ${FONT}`;
     g.fillText('高評価・チャンネル登録よろしく！', 400, 420);
+  };
+  const screen = kit.tex(1024, 576, drawScreen);
+  // 視聴者数：1秒ごとに少しずつ変わる。撃墜すると一気に増える
+  const redraw = () => {
+    const c = screen.image as HTMLCanvasElement;
+    drawScreen(c.getContext('2d')!);
+    screen.needsUpdate = true;
+  };
+  let shownSec = -1;
+  kit.anim((t) => {
+    const sec = Math.floor(t);
+    if (sec === shownSec) return;
+    shownSec = sec;
+    viewers = Math.max(100, viewers + Math.floor((kit.rnd() - 0.4) * 14));
+    redraw();
   });
+  // 弾幕：モニターの映像の部分（右のコメント欄より左）だけを右から左へ流れる。はみ出す所は切り取る
+  {
+    const x1 = cx - 12.3;
+    const x2 = cx + 6.6;
+    const clip = [new THREE.Plane(new THREE.Vector3(1, 0, 0), -x1), new THREE.Plane(new THREE.Vector3(-1, 0, 0), x2)];
+    const words = ['ナイス！', 'うますぎ', 'ｗｗｗ', 'ぶっとんだｗ', 'つよい', '神回', 'きたー！', '草', 'それはずるいｗ', '8888', 'GG', 'えぐい'];
+    const cols = ['#ffffff', '#ffe066', '#ff9ad5', '#9fe8ff'];
+    const mats = words.map((wd, i) => {
+      const cw = 64 + wd.length * 46;
+      const tex = kit.tex(cw, 64, (g) => {
+        g.font = `900 44px ${FONT}`;
+        g.textBaseline = 'middle';
+        g.lineJoin = 'round';
+        g.lineWidth = 8;
+        g.strokeStyle = 'rgba(40,20,60,0.85)';
+        g.strokeText(wd, 8, 34);
+        g.fillStyle = cols[i % cols.length];
+        g.fillText(wd, 8, 34);
+      });
+      return { mat: kit.basic(0xffffff, { map: tex, transparent: true, depthWrite: false, clippingPlanes: clip }), w: (cw / 64) * 0.9 };
+    });
+    // 行：試合中のカメラで見える高さ（ロゴの下の、キャラの頭より上）
+    const rows = [m.top + 4.6, m.top + 3.6, m.top + 2.6, m.top + 9.4];
+    const pool: { me: THREE.Mesh; v: number; w: number; on: boolean }[] = [];
+    for (let i = 0; i < 14; i++) {
+      const me = kit.plane(1, 0.9, mats[0].mat, 0, -999, -10.45);
+      me.visible = false;
+      pool.push({ me, v: 0, w: 1, on: false });
+    }
+    let nextIn = 0;
+    let boost = 0;
+    // 行ごとに、いちばん後ろの文字（前の文字と重ならないよう、間があいた行にだけ流す）
+    const last: ({ me: THREE.Mesh; w: number } | null)[] = rows.map(() => null);
+    const spawn = () => {
+      const c = pool.find((x) => !x.on);
+      if (!c) return;
+      const free = rows.map((_, i) => i).filter((i) => {
+        const l = last[i];
+        return !l || !l.me.visible || l.me.position.x + l.w / 2 < x2 - 0.8;
+      });
+      if (!free.length) return;
+      const row = free[Math.floor(kit.rnd() * free.length)];
+      const k = Math.floor(kit.rnd() * mats.length);
+      c.me.material = mats[k].mat;
+      c.w = mats[k].w;
+      c.me.scale.x = c.w;
+      last[row] = c;
+      c.me.position.set(x2 + c.w / 2, rows[row], -10.45);
+      // 同じ行で追いつかないよう、速さはそろえる
+      c.v = 3.4;
+      c.on = true;
+      c.me.visible = true;
+    };
+    kit.anim((_t, dt) => {
+      boost = Math.max(0, boost - dt);
+      nextIn -= dt;
+      if (nextIn <= 0) {
+        spawn();
+        nextIn = boost > 0 ? 0.12 : 0.9 + kit.rnd() * 0.8;
+      }
+      for (const c of pool) {
+        if (!c.on) continue;
+        c.me.position.x -= c.v * (boost > 0 ? 1.6 : 1) * dt;
+        if (c.me.position.x < x1 - c.w / 2) {
+          c.on = false;
+          c.me.visible = false;
+        }
+      }
+    });
+    kit.onReact((k) => {
+      boost = k === 'ko' ? 2.5 : 0.8;
+      viewers += k === 'ko' ? 300 + Math.floor(kit.rnd() * 500) : 40;
+      redraw();
+      for (let i = 0; i < (k === 'ko' ? 4 : 1); i++) spawn();
+    });
+  }
   kit.box(26, 15, 0.4, kit.toon(0x2a2433), cx, m.top + 8.5, -10.8);
   kit.plane(25, 14, kit.basic(0xffffff, { map: screen }), cx, m.top + 8.5, -10.55);
   const chat = kit.tex(256, 1024, (g) => {
