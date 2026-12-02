@@ -16,7 +16,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { FighterModel, fxTexture, type FaceKind, type FaceMouth } from './fighterModel';
 import { buildStageScene, makeSkyTexture, type BuiltStage } from './stageScene';
 import { PropRenderer } from './props';
-import { Stadium } from './stadium';
+import { Stadium, stadiumLighting, type StadiumKind } from './stadium';
 import { BB, fenceDist } from '../shared/baseball';
 
 export type Quality = 'low' | 'high';
@@ -735,15 +735,10 @@ export class GameRenderer {
     const key = `bb-${id}`;
     const cached = this.thumbs.get(key);
     if (cached) return cached;
-    const night = id === 'night';
+    const kind = id as StadiumKind;
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(night ? 0x070c22 : 0x9fd4ff);
-    scene.fog = new THREE.Fog(night ? 0x0b1430 : 0xcfe8ff, 200, 520);
-    scene.add(new THREE.HemisphereLight(night ? 0xdfe8ff : 0xffffff, night ? 0x2a3a30 : 0x4a6040, night ? 1.15 : 1.6));
-    const sun = new THREE.DirectionalLight(0xffffff, night ? 2.0 : 1.8);
-    sun.position.set(night ? 0 : -30, night ? 70 : 60, night ? 10 : -20);
-    scene.add(sun);
-    const st = new Stadium(scene, (deg) => fenceDist(deg), BB.foulDeg, night);
+    stadiumLighting(scene, kind);
+    const st = new Stadium(scene, (deg) => fenceDist(deg), BB.foulDeg, kind);
     // ホームベースの後ろ・高い所から、内野と外野スタンド・大型ビジョンまで
     const cam = new THREE.PerspectiveCamera(52, 16 / 9, 0.5, 700);
     cam.position.set(0, 26, -30);

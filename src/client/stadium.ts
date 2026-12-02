@@ -38,6 +38,46 @@ export interface StadiumBoard {
   colors: [string, string];
 }
 
+/** 球場の種類：day = 昼、night = ナイター、bay = 海沿いの夕方の球場（少し広い）、wall = 外野に高いレンガの壁がある球場 */
+export type StadiumKind = 'day' | 'night' | 'bay' | 'wall';
+/** 外野フェンスの高さ（m）。wall は高い壁 */
+export function fenceHeight(kind: StadiumKind): number {
+  return kind === 'wall' ? 6.4 : 3.2;
+}
+
+/** 球場ごとの空の色・霧・光（試合の画面と、選ぶ画面の小さな画像で同じにする） */
+export function stadiumLighting(scene: THREE.Scene, kind: StadiumKind): void {
+  if (kind === 'night') {
+    scene.background = new THREE.Color(0x070c22);
+    scene.fog = new THREE.Fog(0x0b1430, 200, 520);
+    scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x2a3a30, 1.15));
+    const sun = new THREE.DirectionalLight(0xf4f7ff, 2.0);
+    sun.position.set(0, 70, 10);
+    const fill = new THREE.DirectionalLight(0xe8eeff, 0.7);
+    fill.position.set(20, 50, -40);
+    scene.add(sun, fill);
+    return;
+  }
+  if (kind === 'bay') {
+    // 夕方：あたたかい色の光。空と海はオレンジから紫へ
+    scene.background = new THREE.Color(0xf0a070);
+    scene.fog = new THREE.Fog(0xf2b08a, 220, 600);
+    scene.add(new THREE.HemisphereLight(0xffe6cc, 0x4a4660, 1.35));
+    const sun = new THREE.DirectionalLight(0xffc08a, 1.7);
+    sun.position.set(-40, 45, 60);
+    const fill = new THREE.DirectionalLight(0xc8ccff, 0.45);
+    fill.position.set(30, 40, -40);
+    scene.add(sun, fill);
+    return;
+  }
+  scene.background = new THREE.Color(0x9fd4ff);
+  scene.fog = new THREE.Fog(0xcfe8ff, 200, 520);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x4a6040, 1.6));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+  sun.position.set(-30, 60, -20);
+  scene.add(sun);
+}
+
 const GRASS = 0x3f9a45;
 const GRASS2 = 0x4caf50;
 const DIRT = 0xc6925c;
@@ -45,6 +85,13 @@ const DIRT_DARK = 0xb5824e;
 
 export class Stadium {
   private disposables: { dispose(): void }[] = [];
+  private get night(): boolean {
+    return this.kind === 'night';
+  }
+  /** 夕方・夜：照明に明かりがつく */
+  private get lit(): boolean {
+    return this.kind === 'night' || this.kind === 'bay';
+  }
   private crowdBody: THREE.InstancedMesh | null = null;
   private crowdHead: THREE.InstancedMesh | null = null;
   private seats: { x: number; y: number; z: number; turn: number; phase: number; scale: number }[] = [];
@@ -62,8 +109,8 @@ export class Stadium {
     private scene: THREE.Scene,
     private fenceAt: (deg: number) => number,
     private foulDeg: number,
-    /** ナイター（夜空・星・明かりのついた街・光る照明塔） */
-    private night = false,
+    /** 球場の種類（ナイターは夜空・星・明かりのついた街・光る照明塔） */
+    private kind: StadiumKind = 'day',
   ) {
     this.buildSky();
     this.buildCity();
@@ -164,7 +211,14 @@ export class Stadium {
   private buildSky(): void {
     const [c, g] = this.canvas(4, 256);
     const grd = g.createLinearGradient(0, 0, 0, 256);
-    if (this.night) {
+    if (this.kind === 'bay') {
+      // 夕焼け：上は紫、地平線の近くはオレンジ
+      grd.addColorStop(0, '#2c2a6a');
+      grd.addColorStop(0.4, '#7a4c9c');
+      grd.addColorStop(0.62, '#e2708a');
+      grd.addColorStop(0.78, '#ff9e5e');
+      grd.addColorStop(1, '#ffd49a');
+    } else if (this.night) {
       grd.addColorStop(0, '#02061a');
       grd.addColorStop(0.55, '#0a1438');
       grd.addColorStop(0.75, '#1a2a5a');
@@ -195,8 +249,9 @@ export class Stadium {
       this.root.add(new THREE.Points(geo, pm));
       return;
     }
-    // 雲（白い丸をいくつか重ねる）
-    const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, transparent: true, opacity: 0.92 });
+    if (this.kind === 'bay') this.buildSunset();
+    // 雲（白い丸をいくつか重ねる。夕方は夕日の色）
+    const cloudMat = new THREE.MeshBasicMaterial({ color: this.kind === 'bay' ? 0xffc2a8 : 0xffffff, fog: false, transparent: true, opacity: this.kind === 'bay' ? 0.8 : 0.92 });
     this.disposables.push(cloudMat);
     const puff = new THREE.SphereGeometry(1, 12, 8);
     this.disposables.push(puff);
@@ -214,6 +269,8 @@ export class Stadium {
     }
   }
   private buildCity(): void {
+    if (this.kind === 'bay') return this.buildHarbor();
+    if (this.kind === 'wall') return this.buildOldTown();
     // ビルの窓（縦横に並んだ明るい四角）
     const [c, g] = this.canvas(64, 128);
     const rw = mulberry(13);
@@ -249,6 +306,297 @@ export class Stadium {
     }
   }
 
+  /** レンガ（壁・スタンドの下） */
+  private brickM: THREE.MeshLambertMaterial | null = null;
+  private brickMat(): THREE.MeshLambertMaterial {
+    if (this.brickM) return this.brickM;
+    const [c, g] = this.canvas(128, 64);
+    g.fillStyle = '#d8cfc2';
+    g.fillRect(0, 0, 128, 64);
+    const rb = mulberry(41);
+    const cols = ['#9a4a36', '#a8553e', '#8c4231', '#b0614a', '#94503c'];
+    for (let row = 0; row < 8; row++) {
+      const off = row % 2 ? 8 : 0;
+      for (let x = -16 + off; x < 128; x += 16) {
+        g.fillStyle = cols[Math.floor(rb() * cols.length)];
+        g.fillRect(x + 1, row * 8 + 1, 14, 6);
+      }
+    }
+    const t = this.tex(c);
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(1.2, 0.8);
+    this.brickM = new THREE.MeshLambertMaterial({ map: t });
+    this.disposables.push(this.brickM);
+    return this.brickM;
+  }
+
+  /** 夕日（センターの少し左、地平線の近く）と、そのまわりの光 */
+  private buildSunset(): void {
+    const [c, g] = this.canvas(256, 256);
+    const rg = g.createRadialGradient(128, 128, 10, 128, 128, 128);
+    rg.addColorStop(0, 'rgba(255,250,220,1)');
+    rg.addColorStop(0.18, 'rgba(255,214,140,1)');
+    rg.addColorStop(0.3, 'rgba(255,170,100,0.55)');
+    rg.addColorStop(1, 'rgba(255,140,90,0)');
+    g.fillStyle = rg;
+    g.fillRect(0, 0, 256, 256);
+    const m = new THREE.SpriteMaterial({ map: this.tex(c), fog: false, depthWrite: false, transparent: true });
+    this.disposables.push(m);
+    const sp = new THREE.Sprite(m);
+    const [x, z] = this.polar(-18, 520);
+    sp.position.set(x, 34, z);
+    sp.scale.set(150, 150, 1);
+    sp.renderOrder = -9;
+    this.root.add(sp);
+  }
+
+  /** 海（外野スタンドの向こう）と、夕日が海に映る光の道。スタンドの後ろは海沿いの遊歩道 */
+  private buildSea(): void {
+    const a0 = Math.PI / 2 - 1.5;
+    this.flat(new THREE.RingGeometry(128, 150, 64, 1, a0, 3.0), 0xb89a74, 0.1);
+    const [c, g] = this.canvas(256, 256);
+    g.fillStyle = '#2c5f8a';
+    g.fillRect(0, 0, 256, 256);
+    const rw = mulberry(23);
+    for (let i = 0; i < 260; i++) {
+      g.fillStyle = rw() < 0.5 ? 'rgba(255,190,150,0.35)' : 'rgba(150,200,240,0.25)';
+      g.fillRect(rw() * 256, rw() * 256, 6 + rw() * 14, 1.5);
+    }
+    const t = this.tex(c);
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(14, 14);
+    const seaMat = new THREE.MeshLambertMaterial({ map: t });
+    this.disposables.push(seaMat);
+    // 芝の地面と重ならないよう少し上に
+    const sea = this.flat(new THREE.RingGeometry(150, 560, 96, 1, a0, 3.0), seaMat, 0.12);
+    sea.renderOrder = 1;
+    // 岸の石垣
+    for (let deg = -84; deg < 84; deg += 4) {
+      const [x, z] = this.polar(deg + 2, 150);
+      const [xa, za] = this.polar(deg, 150);
+      const [xb, zb] = this.polar(deg + 4, 150);
+      const w = this.add(new THREE.Mesh(new THREE.BoxGeometry(Math.hypot(xb - xa, zb - za) + 0.2, 1.4, 1.2), this.mat(0x8a8478)));
+      w.position.set(x, 0.3, z);
+      w.rotation.y = -Math.atan2(zb - za, xb - xa);
+    }
+    // 夕日が海に映る光の道
+    const [sc, sg] = this.canvas(64, 256);
+    const lg = sg.createLinearGradient(0, 0, 0, 256);
+    lg.addColorStop(0, 'rgba(255,230,170,0.9)');
+    lg.addColorStop(1, 'rgba(255,170,110,0)');
+    sg.fillStyle = lg;
+    for (let y = 0; y < 256; y += 6) {
+      const w = 64 * (1 - y / 300) * (0.6 + 0.4 * Math.sin(y * 1.7));
+      sg.fillRect(32 - w / 2, y, w, 3);
+    }
+    const glint = new THREE.MeshBasicMaterial({ map: this.tex(sc), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+    this.disposables.push(glint);
+    const road = this.add(new THREE.Mesh(new THREE.PlaneGeometry(46, 330), glint));
+    const [rx, rz] = this.polar(-18, 340);
+    road.position.set(rx, 0.2, rz);
+    road.rotation.x = -Math.PI / 2;
+    road.rotation.z = (-18 * Math.PI) / 180;
+  }
+
+  /** 海の向こう：港のクレーン・コンテナ・灯台・船・大きな橋・対岸の街の明かり */
+  private buildHarbor(): void {
+    const box = new THREE.BoxGeometry(1, 1, 1);
+    this.disposables.push(box);
+    const put = (mat: THREE.Material, x: number, y: number, z: number, sx: number, sy: number, sz: number, ry = 0) => {
+      const m = new THREE.Mesh(box, mat);
+      m.scale.set(sx, sy, sz);
+      m.position.set(x, y, z);
+      m.rotation.y = ry;
+      this.root.add(m);
+      return m;
+    };
+    // 港（1塁側の奥）：岸壁・コンテナ・クレーン
+    const [px, pz] = this.polar(-62, 250);
+    put(this.mat(0x8f8a84), px, 0.6, pz, 120, 1.6, 60, (62 * Math.PI) / 180);
+    const cont = [0xd8452f, 0x2f6fd8, 0xf0b43a, 0x2fa86a, 0xe0e0e0].map((c) => this.mat(c));
+    const rc = mulberry(57);
+    for (let i = 0; i < 26; i++) {
+      const [cx, cz] = this.polar(-74 + (i % 13) * 2, 232 + Math.floor(i / 13) * 14 + rc() * 4);
+      put(cont[i % cont.length], cx, 2.6 + Math.floor(rc() * 2) * 2.6, cz, 6, 2.5, 2.5, (62 * Math.PI) / 180);
+    }
+    const red = this.mat(0xd8452f);
+    const white = this.mat(0xf0f0f0);
+    for (const deg of [-56, -48, -40]) {
+      const [cx, cz] = this.polar(deg, 262);
+      const ry = (deg * Math.PI) / 180;
+      const f = new THREE.Vector3(Math.sin(ry), 0, Math.cos(ry));
+      const side = new THREE.Vector3(f.z, 0, -f.x);
+      for (const s2 of [-1, 1]) for (const s3 of [-1, 1]) put(s3 > 0 ? red : white, cx + side.x * s2 * 6 + f.x * s3 * 5, 14, cz + side.z * s2 * 6 + f.z * s3 * 5, 1.2, 28, 1.2);
+      put(red, cx, 29, cz, 14, 2.4, 12, ry);
+      // 腕（海のほうへ長く出る）
+      put(white, cx - f.x * 18, 31, cz - f.z * 18, 3, 2, 50, ry);
+    }
+    // 灯台（3塁側の小さな島）
+    const [lx, lz] = this.polar(46, 230);
+    this.flat(new THREE.CircleGeometry(14, 24), 0x8a8478, 0.03).position.set(lx, 0.03, lz);
+    for (let k = 0; k < 6; k++) {
+      const seg = this.add(new THREE.Mesh(new THREE.CylinderGeometry(3.2 - k * 0.25, 3.4 - k * 0.25, 5, 16), k % 2 ? red : white));
+      seg.position.set(lx, 2.5 + k * 5, lz);
+    }
+    const lamp = this.add(new THREE.Mesh(new THREE.SphereGeometry(2.2, 12, 8), new THREE.MeshBasicMaterial({ color: 0xfff2b0, fog: false })));
+    this.disposables.push(lamp.material as THREE.Material);
+    lamp.position.set(lx, 32.5, lz);
+    // 船
+    const hull = this.mat(0x2a3a5a);
+    for (const [deg, r, w] of [[-8, 330, 26], [22, 380, 34], [-30, 300, 18], [8, 450, 40]] as const) {
+      const [sx, sz] = this.polar(deg, r);
+      const ry = ((deg + 80) * Math.PI) / 180;
+      put(hull, sx, 1.2, sz, w, 3, w * 0.22, ry);
+      put(white, sx, 4.2, sz, w * 0.3, 3, w * 0.18, ry);
+    }
+    // 大きな橋（遠く、左右にのびる）
+    const steel = this.mat(0x6a5a78);
+    const bz = 500;
+    put(steel, 0, 16, bz, 700, 2.5, 8);
+    for (const x of [-180, 180]) {
+      put(steel, x, 38, bz, 6, 76, 6);
+    }
+    const cable = new THREE.LineBasicMaterial({ color: 0x8a7a98 });
+    this.disposables.push(cable);
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 40; i++) {
+      const x = -350 + i * 17.5;
+      const u = Math.abs(x) <= 180 ? 1 - (1 - Math.abs(x) / 180) * 0.82 : 1 - (Math.abs(x) - 180) / 170;
+      pts.push(new THREE.Vector3(x, 17 + u * 58, bz));
+    }
+    const cg = new THREE.BufferGeometry().setFromPoints(pts);
+    this.disposables.push(cg);
+    this.root.add(new THREE.Line(cg, cable));
+    // 対岸の街（夕暮れで窓に明かり）
+    const [c, g] = this.canvas(64, 128);
+    const rw = mulberry(13);
+    g.fillStyle = '#000000';
+    g.fillRect(0, 0, 64, 128);
+    for (let y = 6; y < 128; y += 12)
+      for (let x = 5; x < 64; x += 11) {
+        g.fillStyle = rw() < 0.45 ? '#ffd08a' : '#000000';
+        g.fillRect(x, y, 6, 7);
+      }
+    const win = this.tex(c);
+    const mats = [0x5a4a6a, 0x6a5878, 0x4c4060].map((col) => {
+      const m = new THREE.MeshLambertMaterial({ color: col, emissive: 0xffffff, emissiveMap: win, emissiveIntensity: 0.7 });
+      this.disposables.push(m);
+      return m;
+    });
+    const rb = mulberry(31);
+    for (let i = 0; i < 46; i++) {
+      const deg = -40 + i * 2.2 + rb() * 1.5;
+      const [x, z] = this.polar(deg, 540 + rb() * 30);
+      const h = 14 + rb() * 40;
+      const w = 10 + rb() * 14;
+      put(mats[i % mats.length], x, h / 2 - 2, z, w, h, w, rb() * Math.PI);
+    }
+    // 内野の後ろ（陸側）の街並み（低め）
+    const land = [0xc7a58a, 0xb8967e, 0xd4b89a].map((c) => this.mat(c));
+    for (let i = 0; i < 30; i++) {
+      const deg = 110 + i * 4.6 + rb() * 2;
+      const [x, z] = this.polar(deg, 200 + rb() * 60);
+      const h = 10 + rb() * 22;
+      put(land[i % land.length], x, h / 2 - 2, z, 12 + rb() * 10, h, 12 + rb() * 10, rb() * Math.PI);
+    }
+  }
+
+  /** レンガの古い街：低いレンガの建物、センターの奥に時計台、給水塔、木 */
+  private buildOldTown(): void {
+    const box = new THREE.BoxGeometry(1, 1, 1);
+    this.disposables.push(box);
+    const [c, g] = this.canvas(64, 128);
+    const rw = mulberry(17);
+    g.fillStyle = '#ffffff';
+    g.fillRect(0, 0, 64, 128);
+    for (let y = 8; y < 128; y += 16)
+      for (let x = 6; x < 64; x += 14) {
+        g.fillStyle = rw() < 0.85 ? '#2c3a4a' : '#e8d9a0';
+        g.fillRect(x, y, 7, 10);
+        g.fillStyle = '#f2ece0';
+        g.fillRect(x - 1, y + 10, 9, 2);
+      }
+    const win = this.tex(c);
+    const mats = [0xa0503c, 0x8c4433, 0xb46a50, 0x7c3f30, 0xc0a888].map((col) => {
+      const m = new THREE.MeshLambertMaterial({ color: col, map: win });
+      this.disposables.push(m);
+      return m;
+    });
+    const rnd = mulberry(31);
+    for (let i = 0; i < 80; i++) {
+      const deg = -135 + i * 3.4 + rnd() * 2;
+      const [x, z] = this.polar(deg, 190 + rnd() * 90);
+      const h = 10 + rnd() * 22;
+      const w = 12 + rnd() * 14;
+      const m = new THREE.Mesh(box, mats[i % mats.length]);
+      m.scale.set(w, h, w);
+      m.position.set(x, h / 2 - 2, z);
+      m.rotation.y = rnd() * Math.PI;
+      this.root.add(m);
+      // ところどころ屋上に給水塔
+      if (i % 9 === 4) {
+        const tank = this.add(new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.4, 4, 12), this.mat(0x7a5a3c)));
+        tank.position.set(x, h - 2 + 4.5, z);
+        const cap = this.add(new THREE.Mesh(new THREE.ConeGeometry(2.8, 2, 12), this.mat(0x4a3a2c)));
+        cap.position.set(x, h - 2 + 7.5, z);
+        for (const [dx, dz] of [[-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5], [1.5, 1.5]]) {
+          const leg = this.add(new THREE.Mesh(new THREE.BoxGeometry(0.3, 2.5, 0.3), this.mat(0x3a3a3a)));
+          leg.position.set(x + dx, h - 2 + 1.25, z + dz);
+        }
+      }
+    }
+    // 時計台（センターの右の奥）
+    const [tx, tz] = this.polar(16, 205);
+    const body = this.add(new THREE.Mesh(new THREE.BoxGeometry(12, 56, 12), this.brickMat()));
+    body.position.set(tx, 26, tz);
+    const band = this.add(new THREE.Mesh(new THREE.BoxGeometry(13, 1.2, 13), this.mat(0xe8e0d0)));
+    band.position.set(tx, 46, tz);
+    const roof = this.add(new THREE.Mesh(new THREE.ConeGeometry(9.5, 16, 4), this.mat(0x4f8f7a)));
+    roof.position.set(tx, 62, tz);
+    roof.rotation.y = Math.PI / 4;
+    // 時計の文字盤（ホームのほうに向ける）
+    const [cc, cg] = this.canvas(128, 128);
+    cg.fillStyle = '#f4efe2';
+    cg.beginPath();
+    cg.arc(64, 64, 60, 0, Math.PI * 2);
+    cg.fill();
+    cg.strokeStyle = '#2a2a2a';
+    cg.lineWidth = 6;
+    cg.stroke();
+    cg.fillStyle = '#2a2a2a';
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      cg.fillRect(64 + Math.sin(a) * 48 - 3, 64 - Math.cos(a) * 48 - 3, 6, 6);
+    }
+    cg.lineWidth = 6;
+    cg.beginPath();
+    cg.moveTo(64, 64);
+    cg.lineTo(64, 26);
+    cg.moveTo(64, 64);
+    cg.lineTo(92, 74);
+    cg.stroke();
+    const fm = new THREE.MeshBasicMaterial({ map: this.tex(cc), transparent: true });
+    this.disposables.push(fm);
+    const face = this.add(new THREE.Mesh(new THREE.CircleGeometry(4.8, 32), fm));
+    const dir = new THREE.Vector3(-tx, 0, -tz).normalize();
+    face.position.set(tx + dir.x * 6.1, 38, tz + dir.z * 6.1);
+    face.lookAt(0, 38, 0);
+    // 外野スタンドの後ろの木
+    const leaf = this.mat(0x3f7a3a);
+    const trunk = this.mat(0x6a4a30);
+    const rt = mulberry(77);
+    for (let i = 0; i < 34; i++) {
+      const deg = -60 + i * 3.6 + rt() * 2;
+      const [x, z] = this.polar(deg, this.fenceAt(Math.max(-this.foulDeg, Math.min(this.foulDeg, deg))) + 26 + rt() * 8);
+      const tr = this.add(new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.7, 6, 6), trunk));
+      tr.position.set(x, 3, z);
+      const lf = this.add(new THREE.Mesh(new THREE.SphereGeometry(4 + rt() * 2, 8, 6), leaf));
+      lf.position.set(x, 8 + rt() * 2, z);
+    }
+  }
+
   // ---------------------------------------------------------------- 芝・内野
   private buildGround(): void {
     // 芝のチェック模様（刈り模様）
@@ -269,6 +617,7 @@ export class Stadium {
     this.flat(new THREE.CircleGeometry(150, 96), grassMat, 0);
     // 外側の地面（スタンドの下・街まで）
     this.flat(new THREE.RingGeometry(149, 560, 96), GRASS, -0.02);
+    if (this.kind === 'bay') this.buildSea();
   }
   private buildInfield(): void {
     // 内野の土：ホームから両方のファウルラインに沿って、マウンドを中心にした弧まで
@@ -354,8 +703,8 @@ export class Stadium {
 
   // ---------------------------------------------------------------- フェンス・看板
   private buildFence(): void {
-    const pad = this.mat(0x1d4d3a);
-    const top = this.mat(0xffd23f);
+    const pad = this.mat(this.kind === 'bay' ? 0x1d3a5c : this.kind === 'wall' ? 0x1f4a33 : 0x1d4d3a);
+    const top = this.mat(this.kind === 'bay' ? 0xff9a3c : 0xffd23f);
     const ads = [
       ['トバセ！', '#ff5a3c', '#ffffff'],
       ['TOBASE STADIUM', '#1f4fbf', '#ffd23f'],
@@ -385,6 +734,9 @@ export class Stadium {
     });
     const step = 3;
     let n = 0;
+    // 高い壁：下はふつうのフェンス（看板つき）、その上にレンガ。いちばん上に黄色い線
+    const tall = fenceHeight(this.kind) > 3.3;
+    const brick = tall ? this.brickMat() : null;
     for (let deg = -this.foulDeg; deg < this.foulDeg; deg += step) {
       const r0 = this.fenceAt(deg);
       const r1 = this.fenceAt(deg + step);
@@ -397,8 +749,14 @@ export class Stadium {
       const seg = this.add(new THREE.Mesh(new THREE.BoxGeometry(len + 0.05, 3.2, 0.5), pad));
       seg.position.set(cx, 1.6, cz);
       seg.rotation.y = rotY;
-      const line = this.add(new THREE.Mesh(new THREE.BoxGeometry(len + 0.05, 0.16, 0.56), top));
-      line.position.set(cx, 3.28, cz);
+      if (brick) {
+        const H = fenceHeight(this.kind);
+        const up = this.add(new THREE.Mesh(new THREE.BoxGeometry(len + 0.05, H - 3.2, 0.6), brick));
+        up.position.set(cx, 3.2 + (H - 3.2) / 2, cz);
+        up.rotation.y = rotY;
+      }
+      const line = this.add(new THREE.Mesh(new THREE.BoxGeometry(len + 0.05, 0.16, tall ? 0.66 : 0.56), top));
+      line.position.set(cx, fenceHeight(this.kind) + 0.08, cz);
       line.rotation.y = rotY;
       // 看板：フェンスの面にそろえて、ホーム側の面に貼る
       const ad = this.add(new THREE.Mesh(new THREE.PlaneGeometry(len - 0.15, 1.5), adMats[n % adMats.length]));
@@ -423,7 +781,8 @@ export class Stadium {
       const d = deg === -45 ? -43.5 : deg === 45 ? 43.5 : deg + 1.5;
       const f = this.fenceFace.find((q) => d >= q.from && d < q.to) ?? this.fenceFace[0];
       const p = this.add(new THREE.Mesh(new THREE.PlaneGeometry(1.8, 0.9), m));
-      p.position.set(f.cx + f.nx * 0.28, 2.7, f.cz + f.nz * 0.28);
+      p.position.set(f.cx + f.nx * (tall ? 0.32 : 0.28), tall ? 5 : 2.7, f.cz + f.nz * (tall ? 0.32 : 0.28));
+      if (tall) p.scale.setScalar(1.6);
       p.rotation.y = f.rotY + Math.PI;
     }
   }
@@ -432,7 +791,7 @@ export class Stadium {
   /** 段々のスタンド：angle の範囲（度）に、radius(deg) から外へ tiers 段 */
   private tiers(from: number, to: number, radius: (deg: number) => number, tiers: number, base: number, colors: number[]): void {
     const step = 3;
-    const concrete = this.mat(0x8d97a8);
+    const concrete = this.kind === 'wall' ? this.brickMat() : this.mat(0x8d97a8);
     const seatMats = colors.map((c) => this.mat(c));
     const wallMats = colors.map((c) => this.mat(new THREE.Color(c).multiplyScalar(0.62).getHex()));
     for (let deg = from; deg < to; deg += step) {
@@ -464,14 +823,18 @@ export class Stadium {
     }
   }
   private buildStands(): void {
-    // 外野スタンド（フェンスのすぐ後ろから3段）
-    this.tiers(-this.foulDeg - 6, this.foulDeg + 6, (d) => this.fenceAt(Math.max(-this.foulDeg, Math.min(this.foulDeg, d))) * 1.0 + 2.5, 3, 4.2, [0x2f5fb0, 0x2f5fb0, 0xb84040]);
+    // 座席の色：海の球場は青緑と白とオレンジ、レンガの球場は深い緑
+    const of = this.kind === 'bay' ? [0x1f8a9a, 0x1f8a9a] : this.kind === 'wall' ? [0x2f6a46, 0x2f6a46, 0x8a2f2a] : [0x2f5fb0, 0x2f5fb0, 0xb84040];
+    const inf = this.kind === 'bay' ? [0x22a0b0, 0x22a0b0, 0xf08a3c, 0xf2f2f2] : this.kind === 'wall' ? [0x2f7a4e, 0x2f7a4e, 0x2a5a3c, 0x2a5a3c] : [0x3a6fd0, 0x3a6fd0, 0xd24a4a, 0xd24a4a];
+    const back = this.kind === 'bay' ? [0x22a0b0, 0xf08a3c] : this.kind === 'wall' ? [0x2f7a4e, 0x8a2f2a] : [0x3a6fd0, 0xd24a4a];
+    // 外野スタンド（フェンスのすぐ後ろから。海の球場は海が見えるように2段、高い壁の球場は壁より上から）
+    this.tiers(-this.foulDeg - 6, this.foulDeg + 6, (d) => this.fenceAt(Math.max(-this.foulDeg, Math.min(this.foulDeg, d))) * 1.0 + 2.5, this.kind === 'bay' ? 2 : 3, this.kind === 'wall' ? fenceHeight('wall') + 0.6 : 4.2, of);
     // 内野スタンド（ファウルグラウンドの外側）とバックネット裏
-    for (const side of [-1, 1]) this.tiers(side < 0 ? -128 : 52, side < 0 ? -52 : 128, () => 31, 4, 1.5, [0x3a6fd0, 0x3a6fd0, 0xd24a4a, 0xd24a4a]);
-    this.tiers(128, 232, () => 24, 4, 1.5, [0x3a6fd0, 0xd24a4a]);
+    for (const side of [-1, 1]) this.tiers(side < 0 ? -128 : 52, side < 0 ? -52 : 128, () => 31, 4, 1.5, inf);
+    this.tiers(128, 232, () => 24, 4, 1.5, back);
     // 屋根（内野スタンドの上）と柱
-    const roof = this.mat(0xe8ecf2);
-    const pillar = this.mat(0x6f7a8c);
+    const roof = this.mat(this.kind === 'wall' ? 0x2f5a44 : this.kind === 'bay' ? 0xf4efe6 : 0xe8ecf2);
+    const pillar = this.mat(this.kind === 'wall' ? 0x3a4a40 : 0x6f7a8c);
     for (let deg = 56; deg < 304; deg += 6) {
       const r = deg > 128 && deg < 232 ? 24 : 31;
       const [x0, z0] = this.polar(deg, r + 14);
@@ -872,10 +1235,10 @@ export class Stadium {
   }
   private buildLights(): void {
     const steel = this.mat(0x6a7488);
-    const lampMat = new THREE.MeshBasicMaterial({ color: this.night ? 0xffffff : 0xfffbe6, fog: !this.night });
+    const lampMat = new THREE.MeshBasicMaterial({ color: this.lit ? 0xffffff : 0xfffbe6, fog: !this.lit });
     this.disposables.push(lampMat);
     let glowMat: THREE.SpriteMaterial | null = null;
-    if (this.night) {
+    if (this.lit) {
       const [gc, gg] = this.canvas(128, 128);
       const rg = gg.createRadialGradient(64, 64, 4, 64, 64, 64);
       rg.addColorStop(0, 'rgba(255,252,230,0.95)');
@@ -899,10 +1262,10 @@ export class Stadium {
       face.lookAt(0, 30, 10);
       face.position.addScaledVector(new THREE.Vector3(-x, 0, 10 - z).normalize(), 0.45);
       // ナイター：照明のまわりに光のにじみ
-      if (this.night && glowMat) {
+      if (this.lit && glowMat) {
         const sp = new THREE.Sprite(glowMat);
         sp.position.copy(face.position);
-        sp.scale.set(34, 26, 1);
+        sp.scale.set(this.night ? 34 : 24, this.night ? 26 : 18, 1);
         this.root.add(sp);
       }
     }

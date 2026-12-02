@@ -8,7 +8,7 @@ import { Baseball, bbLine, bbMvp, BASES, BAT_SKILLS, BB, FIELD_POS, bbHand, hand
 import { BTN_A, BTN_B } from '../shared/types';
 import type { InputState, ViewFighter } from '../shared/types';
 import { FighterModel, batGeometry, batStyle, type BBAnim } from './fighterModel';
-import { Stadium, type StadiumBoard } from './stadium';
+import { Stadium, stadiumLighting, type StadiumBoard, type StadiumKind } from './stadium';
 
 /** 大型ビジョンに大きく出す場面 */
 type BoardScene = Pick<StadiumBoard, 'big' | 'bigStyle' | 'sub' | 'ribbon' | 'hero' | 'from' | 'to' | 'p'>;
@@ -17,6 +17,8 @@ type BoardScene = Pick<StadiumBoard, 'big' | 'bigStyle' | 'sub' | 'ribbon' | 'he
 export const STADIUMS: { id: string; name: string; desc: string; thumb: string }[] = [
   { id: 'day', name: 'トバセ・スタジアム', desc: '昼の屋外球場', thumb: 'linear-gradient(#7cc4ff 0 45%, #2f8f3a 45% 75%, #c98a4b 75%)' },
   { id: 'night', name: 'トバセ・スタジアム（ナイター）', desc: '照明が光る夜の球場', thumb: 'radial-gradient(circle at 20% 18%, #fffbe0 0 4%, transparent 5%), radial-gradient(circle at 80% 18%, #fffbe0 0 4%, transparent 5%), linear-gradient(#0a1230 0 45%, #2c8a3c 45% 75%, #b8844f 75%)' },
+  { id: 'bay', name: '（仮）海沿いの球場', desc: '夕方の海沿い。少し広い', thumb: 'linear-gradient(#7a4c9c 0 30%, #ff9e5e 30% 45%, #2c5f8a 45% 55%, #2c8a3c 55% 80%, #b8844f 80%)' },
+  { id: 'wall', name: '（仮）レンガの球場', desc: '外野に高いレンガの壁', thumb: 'linear-gradient(#9fd4ff 0 40%, #a0503c 40% 55%, #2c8a3c 55% 80%, #b8844f 80%)' },
 ];
 
 export type BBPadState = 'select' | 'aim' | 'bat' | 'wait';
@@ -169,20 +171,11 @@ export class BaseballScreen {
     this.hooks = hooks;
     // ---- 球場（空・街・芝・内野・フェンス・スタンドと観客・大型ビジョン・照明は stadium.ts）
     const s = this.scene;
-    const night = stadiumId === 'night';
-    s.background = new THREE.Color(night ? 0x070c22 : 0x9fd4ff);
-    s.fog = new THREE.Fog(night ? 0x0b1430 : 0xcfe8ff, 200, 520);
-    // ナイターは、空からの光を弱くして、照明塔からの白い光で照らす
-    s.add(new THREE.HemisphereLight(night ? 0xdfe8ff : 0xffffff, night ? 0x2a3a30 : 0x4a6040, night ? 1.15 : 1.6));
-    const sun = new THREE.DirectionalLight(night ? 0xf4f7ff : 0xffffff, night ? 2.0 : 1.8);
-    sun.position.set(night ? 0 : -30, night ? 70 : 60, night ? 10 : -20);
-    s.add(sun);
-    if (night) {
-      const fill = new THREE.DirectionalLight(0xe8eeff, 0.7);
-      fill.position.set(20, 50, -40);
-      s.add(fill);
-    }
-    this.stadium = new Stadium(s, (deg) => this.game.fenceAt(deg), BB.foulDeg, night);
+    // 空の色・霧・光は球場ごと（ナイターは、空からの光を弱くして、照明塔からの白い光で照らす）
+    const kind = (STADIUMS.some((x) => x.id === stadiumId) ? stadiumId : 'day') as StadiumKind;
+    stadiumLighting(s, kind);
+    // （見た目の確認用：海の球場は少し広く。あとで計算部分の広さに置きかえる）
+    this.stadium = new Stadium(s, (deg) => this.game.fenceAt(deg) * (kind === 'bay' ? 1.04 : 1), BB.foulDeg, kind);
     const add = <T extends THREE.Object3D>(o: T): T => {
       s.add(o);
       if (o instanceof THREE.Mesh) this.disposables.push(o.geometry, o.material as THREE.Material);
