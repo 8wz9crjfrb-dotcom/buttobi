@@ -41,6 +41,9 @@ export class Hud {
   /** 自分の枠に出す、必殺技の待ち時間（B・横B・下B・上B） */
   private cdRow: { root: HTMLElement; bars: HTMLElement[] } | null = null;
   private lastCd = '';
+  /** 下のプレイヤー札の並び（ボタンをよけるために位置と大きさを合わせる） */
+  private wrap: HTMLElement | null = null;
+  private fitT = 0;
 
   /** 自分の番号と、撃墜後の復活までの待ち時間（フレーム）。待っている間「復活まで ○」を出す */
   private mySlot: number | null = null;
@@ -76,6 +79,8 @@ export class Hud {
     this.horde = setup.rules.horde ?? 0;
     const wrap = document.createElement('div');
     wrap.className = 'hud-players';
+    this.wrap = wrap;
+    this.fitT = 0;
     // 100人組手は自分の表示だけ
     const shown = this.horde ? setup.players.slice(0, 1) : setup.players;
     // 6人（5人以上）のときは枠を少し小さくして、右下のボタンと重ならないようにする
@@ -88,6 +93,7 @@ export class Hud {
         const span = p.job.firstElementChild as HTMLElement | null;
         if (span) span.style.transform = '';
       }
+      this.fitPlayers();
     };
     if (!this.resizeHooked) window.addEventListener('resize', this.onResize);
     this.resizeHooked = true;
@@ -339,6 +345,11 @@ export class Hud {
   }
 
   update(v: ViewState, events: GameEvent[]): void {
+    // ボタンの表示・配置が変わることがあるので、ときどき測り直す
+    if (--this.fitT <= 0) {
+      this.fitT = 45;
+      this.fitPlayers();
+    }
     for (const f of v.fighters) {
       const p = this.panels.get(f.slot);
       if (!p) continue;
@@ -552,5 +563,45 @@ export class Hud {
 
   show(on: boolean): void {
     this.el.classList.toggle('hidden', !on);
+  }
+
+  /**
+   * 下のプレイヤー札が、タッチ操作のボタン（とスティックの円）にかからないようにする。
+   * 札の高さにあるボタンの位置を測り、そのあいだの真ん中に置いて、入りきらなければ全体を縮める。
+   */
+  private fitPlayers(): void {
+    const wrap = this.wrap;
+    if (!wrap || !wrap.isConnected) return;
+    const vw = window.innerWidth;
+    // いったん元の大きさで測る
+    wrap.style.left = '';
+    wrap.style.transform = '';
+    const box = wrap.getBoundingClientRect();
+    if (box.width <= 0) return;
+    const natural = box.width + 16; // 顔アイコンが左にはみ出す分
+    const band = (r: DOMRect) => r.width > 0 && r.bottom > box.top + 6 && r.top < box.bottom;
+    let right = vw - 6;
+    let leftBtn = 6;
+    for (const b of document.querySelectorAll<HTMLElement>('#touch .pad-btn')) {
+      if (b.offsetParent === null) continue;
+      const r = b.getBoundingClientRect();
+      if (!band(r)) continue;
+      if (r.left + r.width / 2 > vw / 2) right = Math.min(right, r.left - 4);
+      else leftBtn = Math.max(leftBtn, r.right + 4);
+    }
+    let left = leftBtn;
+    const stick = document.querySelector<HTMLElement>('#stick-base');
+    if (stick && stick.offsetParent !== null && !stick.classList.contains('active')) {
+      const r = stick.getBoundingClientRect();
+      // スティックの円は飾りなので、よけると小さくなりすぎるときはかかってもよい
+      if (band(r) && r.left < vw / 2 && (right - Math.max(left, r.right + 2)) / natural >= 0.8) left = Math.max(left, r.right + 2);
+    }
+    const scale = Math.max(0.6, Math.min(1, (right - left) / natural));
+    // 縮めた札が真ん中に来るよう、置き場所の中央に合わせる（顔アイコン分だけ右へ）
+    const mid = (left + right) / 2 + 8 * scale;
+    if (scale >= 1 && Math.abs(mid - vw / 2) < 2) return;
+    wrap.style.left = `${mid}px`;
+    wrap.style.transformOrigin = '50% 100%';
+    wrap.style.transform = `translateX(-50%) scale(${scale.toFixed(3)})`;
   }
 }

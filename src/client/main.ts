@@ -2165,7 +2165,7 @@ function stageCards(selected: string): string {
         const done = renderer.cachedThumbnail(st.id);
         return done ? `<img alt="" src="${done}"/>` : `<img alt="" data-thumb="${st.id}"/>`;
       })()}</div>
-      <div class="nm">${st.name}</div><div class="who">${st.charId ? getCharacter(st.charId).name : 'デフォルト'}</div></div>`;
+      <div class="nm">${st.name.replace(/(の|・)/g, '$1<wbr>')}</div><div class="who">${st.charId ? getCharacter(st.charId).name : 'デフォルト'}</div></div>`;
   }).join('')}</div>`;
 }
 
@@ -2778,12 +2778,16 @@ function bindTabs(root: HTMLElement, onPick: (k: string) => void): void {
   });
   show(root.querySelector<HTMLElement>('[data-tab].on')?.dataset.tab ?? 'stage');
 }
-/** 選んだ内容のまとめ（対戦開始ボタンの横に出す） */
-function ruleSummary(rules: MatchRules, stageId: string, cpu: number | null, cpuLevel: number, online = false): string {
+/** 選んだ内容のまとめ（対戦開始ボタンの横に出す）。項目ごとの配列 */
+function ruleSummaryParts(rules: MatchRules, stageId: string, cpu: number | null, cpuLevel: number, online = false): string[] {
   const st = stageId === RANDOM_STAGE ? 'ステージおまかせ' : getStage(stageId).name;
   // 野球：ステージ・アイテムは使わない。CPUは1人（強さだけ）
-  if (rules.mode === 'baseball') return [(STADIUMS.find((x) => x.id === settings.stadiumId) ?? STADIUMS[0]).name, ruleText(rules), rules.bbFirst === 'a' ? (online ? '赤が先攻' : '先攻') : rules.bbFirst === 'b' ? (online ? '青が先攻' : '後攻') : '先攻・後攻ランダム', online ? '赤・青のチーム' : (rules.bbSize ?? 1) > 1 ? `${rules.bbSize}対${rules.bbSize}（味方もCPU）` : '1対1', `CPUの強さ${cpuLevel}`].join('・');
-  return [st, ruleText(rules), cpu === null ? '' : `CPU${cpu}人（強さ${cpuLevel}）`, rules.mode === 'ball' ? '' : `アイテム${rules.items ? 'あり' : 'なし'}`].filter(Boolean).join('・');
+  if (rules.mode === 'baseball') return [(STADIUMS.find((x) => x.id === settings.stadiumId) ?? STADIUMS[0]).name, ruleText(rules), rules.bbFirst === 'a' ? (online ? '赤が先攻' : '先攻') : rules.bbFirst === 'b' ? (online ? '青が先攻' : '後攻') : '先攻・後攻ランダム', online ? '赤・青のチーム' : (rules.bbSize ?? 1) > 1 ? `${rules.bbSize}対${rules.bbSize}（味方もCPU）` : '1対1', `CPUの強さ${cpuLevel}`];
+  return [st, ruleText(rules), cpu === null ? '' : `CPU${cpu}人（強さ${cpuLevel}）`, rules.mode === 'ball' ? '' : `アイテム${rules.items ? 'あり' : 'なし'}`].filter(Boolean);
+}
+/** まとめを HTML で：項目の途中では折り返さず、「・」の所で折り返す */
+function ruleSummaryHtml(parts: string[]): string {
+  return parts.map((t) => `<span class="rs">${esc(t)}</span>`).join('・<wbr>');
 }
 let localRulesTab = 'stage';
 let lobbyTab = 'stage';
@@ -2810,7 +2814,7 @@ function showLocalRules(): void {
       bindTabs(root, (k) => (localRulesTab = k));
       // 選んだ内容のまとめ（何かを押すたびに更新）
       const sum = root.querySelector<HTMLElement>('[data-sum]')!;
-      const drawSum = () => (sum.textContent = ruleSummary(rules, settings.stageId, settings.cpuCount, settings.cpuLevel));
+      const drawSum = () => (sum.innerHTML = ruleSummaryHtml(ruleSummaryParts(rules, settings.stageId, settings.cpuCount, settings.cpuLevel)));
       root.addEventListener('click', () => setTimeout(drawSum));
       drawSum();
       // チーム分け（タップでチームが変わる）
@@ -3843,38 +3847,50 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+/** 遊び方のタブ（最後に開いていたタブを覚えておく） */
+let howToTab = 'basic';
 function showHowTo(): void {
   showScreen(
     `<h2>遊び方</h2>
+     ${ruleTabs(howToTab, [['basic', 'きほん'], ['ctrl', '操作'], ['modes', 'モード'], ['other', 'アイテム・ほか']])}
      <div class="help">
-       <p><b>ルール：</b>攻撃を当てると相手のダメージ%が増え、%が高いほど遠くへ飛びます。画面の外まで飛ばすと撃墜です。</p>
-       <p><b>移動：</b>画面の左半分をなぞるとスティックが出ます。大きく倒すとダッシュ。上にはじくとジャンプ（設定で切替）、下にはじくと足場をすり抜けます。</p>
-       <p><b>A（攻撃）：</b>スティックの向き＋Aで技が変わります。横に素早くはじきながらAで強力なスマッシュ攻撃（Aを押し続けると溜め）。空中では空中攻撃。</p>
-       <p><b>溜め攻撃：</b>Aを押し続けると、弱攻撃のあと溜めに入り、離すと大きく殴ります（全キャラ共通。最大1.5秒、威力は最大1.75倍）。</p>
-       <p><b>B（必殺技）：</b>キャラごとに4種類（そのまま・横・下・上）。上の必殺技は復帰に使え、使った後は着地まで無防備になります。</p>
-       <p><b>キャラごとの特性：</b>各キャラには1つずつ特性があります（キャラ選択画面に表示されます）。</p>
-       <p><b>ガード：</b>押している間ガード。ガード中にスティックをはじくと回避。空中で押すと空中回避。</p>
-       <p><b>つかみ：</b>ガード中にAで目の前の相手をつかみます（ガードを崩せます）。つかんでいる間はAでつかみ攻撃、スティックを倒した方向（前・後ろ・上・下）へ投げます。つかまれたらボタン連打で早く抜けられます。</p>
-       <p><b>アピール：</b>ガード中にスティックを上にはじくと、キャラごとの一言（SSR衣装なら特別なセリフ）。</p>
-       <p><b>ギリギリで耐える：</b>そこまで強くない攻撃なら、場外の線の手前でギリギリ踏んばって止まることがあります。止まったあとは自分で台へ戻りましょう。強い攻撃や、%がとても高いときはそのまま飛ばされます。</p>
-       <p><b>ハメ防止：</b>攻撃を受け続けて、ほとんど動けない状態（少しだけ動けてもすぐまた当てられる状態を含む）が約1.5秒続くと、すぐに動けるようになり、少しの間（約0.75秒）無敵になって抜け出せます。また、突撃する技・引き寄せる技・入れ替える技・連射しやすい技には、使ったあと少しの待ち時間があります（キャラ選択で技を長押しすると確認できます）。</p>
-       <p><b>エリアバトル：</b>エリアに自分（チーム）だけが立っている間ゲージが溜まり、先に満タンにするか、時間切れでゲージの多い人の勝ち。敵が1人でもエリアにいると止まります。味方が多いほど少し速く溜まります。ふっとばされても復活します。</p>
-       <p><b>王冠うばい：</b>はじめは王冠はだれも持っていません。最初に相手を撃墜した人が王冠を手に入れ、持っている間だけ時間がたまります。持っている人に攻撃を当て続け、王冠を手に入れてから受けたダメージの合計が20%をこえると、最後に当てた人が王冠を奪えます（王冠の上に残りの耐久が出ます。奪われた直後は少しの間取り返せません）。持っている人を撃墜した人も王冠を手に入れます。持っている人が自分で落ちたときは、少しあとにステージの中央に王冠が出てくるので、触れた人が拾えます。決めた時間（20・30・45秒）だけ持つか、時間切れで一番長く持っていた人の勝ち。何人でも遊べます。チーム戦でも王冠は1つだけなので、持っていない仲間は持っている仲間を守りましょう。</p>
-       <p><b>金塊どろぼう：</b>赤と青の2チームに分かれ、相手の金庫から金塊を盗んで、ステージの端にある自分のチームの金庫に運び込みます。相手の金庫の扉を攻撃すると開き（飛び道具も当たります）、数秒たつと閉まります。開いた金庫に触れると金塊を1本持ち出せます。金塊を持っている間は足が遅く、攻撃とガードができず、攻撃を受けると落とします。落ちた金塊は、相手チームが触ると拾い、持ち主のチームが触ると金庫に戻ります。先に決めた本数を運び込むか、時間切れのときに多く運んでいたチームの勝ち（同点なら1本入るまで最長60秒の延長）。扉の固さは人数が多いほど増えます。ふっとばされても復活します。</p>
-       <p><b>賞金首：</b>相手を撃墜すると1点、自分で落ちると1点減ります。点が一番多い人（2点以上）は頭の上に賞金袋が出る「賞金首」になり、倒すと3点もらえます。時間切れのときに点が一番多い人の勝ち。何人でも遊べ、チーム戦にもできます。</p>
-       <p><b>コイン集め：</b>ステージにコインが降ってくるので、触れて拾います（大きいコインは5枚分）。攻撃を受けるとダメージに合わせてコインを落とし（1回に最大5枚）、撃墜されると持っているコインの半分がステージの中央にばらまかれます。時間切れのときに一番多く持っている人の勝ち。何人でも遊べ、チーム戦にもできます。</p>
-       <p><b>玉入れ：</b>赤と青の2チームに分かれ（タップで選べます）、ボールを攻撃でふっとばして、相手チームのかご（赤は右、青は左）に上から入れると1点。先取点（3・5・7点）か、時間切れで点の多いチームの勝ち。ルールで「相手への攻撃：当たらない」にすると、攻撃はボールにだけ当たります。弱攻撃はかごまで4〜6mくらい、横攻撃は8〜12mくらいから入りやすいです。<b>ねらい方：</b>スティックを斜め上に入れながら攻撃すると山なりに高く（かごに入れやすい）、斜め下に入れながら攻撃すると低く速く飛びます。</p>
-       <p><b>体力制：</b>%のかわりにHPで戦います。HPが0になるとその場で撃墜。ふっとびは小さめなので、HPを削り切るのが基本です。</p>
-       <p><b>チーム戦：</b>CPU戦はルール画面、オンラインはルームの枠をタップしてチームを分けます。味方には攻撃も飛び道具も当たりません。</p>
-       <p><b>100人組手：</b>1機だけで、次々に出てくる敵を100人倒すとクリア。10人倒すごとに少し回復し、30人倒すと敵が3人に増えます。</p>
-       <p><b>アイテム・ステージギミック：</b>ルールで「あり」にすると、アイテムが落ちてきて、触れると使えます。落ちているアイテムの上に効果が書いてあり、効果中は自分の枠の上にしるしが出ます。${ITEM_NAMES.map((n, i) => `<br/>・${n}：${ITEM_INFO[i].effect.replace('！', '')}`).join('')}<br/>ギミックはキャラ別ステージごとに違う仕掛け（強風・レーザー・スクーターなど）で、来る前に予告が出ます。</p>
-       <p><b>崖：</b>ステージの端に近づくと自動でつかまります。スティック上かジャンプで上がります。</p>
-       <p><b>クレジット：</b>キャラクター・BGM・効果音はすべてこのゲームのプログラムで作っています。</p>
-       <p><b>キーボード：</b>矢印/WASD＝移動、J＝A、K＝B、スペース＝ジャンプ、L＝ガード、Esc＝メニュー。<b>ゲームパッド：</b>左＝A、右＝B、下・上＝ジャンプ、肩＝ガード。</p>
+       <div class="hp-grid" data-pane="basic">
+         <div class="hp-card"><div class="hp-h"><b>ルール</b></div><p>攻撃を当てると相手のダメージ%が増え、%が高いほど遠くへ飛びます。画面の外まで飛ばすと撃墜です。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>キャラごとの特性</b></div><p>各キャラには1つずつ特性があります（キャラ選択画面に表示されます）。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>崖</b></div><p>ステージの端に近づくと自動でつかまります。スティック上かジャンプで上がります。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>ギリギリで耐える</b></div><p>そこまで強くない攻撃なら、場外の線の手前でギリギリ踏んばって止まることがあります。止まったあとは自分で台へ戻りましょう。強い攻撃や、%がとても高いときはそのまま飛ばされます。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>ハメ防止</b></div><p>攻撃を受け続けて、ほとんど動けない状態（少しだけ動けてもすぐまた当てられる状態を含む）が約1.5秒続くと、すぐに動けるようになり、少しの間（約0.75秒）無敵になって抜け出せます。また、突撃する技・引き寄せる技・入れ替える技・連射しやすい技には、使ったあと少しの待ち時間があります（キャラ選択で技を長押しすると確認できます）。</p></div>
+       </div>
+       <div class="hp-grid" data-pane="ctrl">
+         <div class="hp-card"><div class="hp-h"><span class="hp-btn stick"></span><b>移動</b></div><p>画面の左半分をなぞるとスティックが出ます。大きく倒すとダッシュ。上にはじくとジャンプ（設定で切替）、下にはじくと足場をすり抜けます。</p></div>
+         <div class="hp-card"><div class="hp-h"><span class="hp-btn a">A</span><b>A（攻撃）</b></div><p>スティックの向き＋Aで技が変わります。横に素早くはじきながらAで強力なスマッシュ攻撃（Aを押し続けると溜め）。空中では空中攻撃。</p></div>
+         <div class="hp-card"><div class="hp-h"><span class="hp-btn a">A</span><b>溜め攻撃</b></div><p>Aを押し続けると、弱攻撃のあと溜めに入り、離すと大きく殴ります（全キャラ共通。最大1.5秒、威力は最大1.75倍）。</p></div>
+         <div class="hp-card"><div class="hp-h"><span class="hp-btn b">B</span><b>B（必殺技）</b></div><p>キャラごとに4種類（そのまま・横・下・上）。上の必殺技は復帰に使え、使った後は着地まで無防備になります。</p></div>
+         <div class="hp-card"><div class="hp-h"><span class="hp-btn g"></span><b>ガード</b></div><p>押している間ガード。ガード中にスティックをはじくと回避。空中で押すと空中回避。</p></div>
+         <div class="hp-card"><div class="hp-h"><span class="hp-btn g"></span><span class="hp-btn a">A</span><b>つかみ</b></div><p>ガード中にAで目の前の相手をつかみます（ガードを崩せます）。つかんでいる間はAでつかみ攻撃、スティックを倒した方向（前・後ろ・上・下）へ投げます。つかまれたらボタン連打で早く抜けられます。</p></div>
+         <div class="hp-card"><div class="hp-h"><span class="hp-btn g"></span><b>アピール</b></div><p>ガード中にスティックを上にはじくと、キャラごとの一言（SSR衣装なら特別なセリフ）。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>キーボード・ゲームパッド</b></div><p><b>キーボード：</b>矢印/WASD＝移動、J＝A、K＝B、スペース＝ジャンプ、L＝ガード、Esc＝メニュー。<b>ゲームパッド：</b>左＝A、右＝B、下・上＝ジャンプ、肩＝ガード。</p></div>
+       </div>
+       <div class="hp-grid" data-pane="modes">
+         <div class="hp-card"><div class="hp-h"><b>チーム戦</b></div><p>CPU戦はルール画面、オンラインはルームの枠をタップしてチームを分けます。味方には攻撃も飛び道具も当たりません。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>体力制</b></div><p>%のかわりにHPで戦います。HPが0になるとその場で撃墜。ふっとびは小さめなので、HPを削り切るのが基本です。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>エリアバトル</b></div><p>エリアに自分（チーム）だけが立っている間ゲージが溜まり、先に満タンにするか、時間切れでゲージの多い人の勝ち。敵が1人でもエリアにいると止まります。味方が多いほど少し速く溜まります。ふっとばされても復活します。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>王冠うばい</b></div><p>はじめは王冠はだれも持っていません。最初に相手を撃墜した人が王冠を手に入れ、持っている間だけ時間がたまります。持っている人に攻撃を当て続け、王冠を手に入れてから受けたダメージの合計が20%をこえると、最後に当てた人が王冠を奪えます（王冠の上に残りの耐久が出ます。奪われた直後は少しの間取り返せません）。持っている人を撃墜した人も王冠を手に入れます。持っている人が自分で落ちたときは、少しあとにステージの中央に王冠が出てくるので、触れた人が拾えます。決めた時間（20・30・45秒）だけ持つか、時間切れで一番長く持っていた人の勝ち。何人でも遊べます。チーム戦でも王冠は1つだけなので、持っていない仲間は持っている仲間を守りましょう。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>金塊どろぼう</b></div><p>赤と青の2チームに分かれ、相手の金庫から金塊を盗んで、ステージの端にある自分のチームの金庫に運び込みます。相手の金庫の扉を攻撃すると開き（飛び道具も当たります）、数秒たつと閉まります。開いた金庫に触れると金塊を1本持ち出せます。金塊を持っている間は足が遅く、攻撃とガードができず、攻撃を受けると落とします。落ちた金塊は、相手チームが触ると拾い、持ち主のチームが触ると金庫に戻ります。先に決めた本数を運び込むか、時間切れのときに多く運んでいたチームの勝ち（同点なら1本入るまで最長60秒の延長）。扉の固さは人数が多いほど増えます。ふっとばされても復活します。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>賞金首</b></div><p>相手を撃墜すると1点、自分で落ちると1点減ります。点が一番多い人（2点以上）は頭の上に賞金袋が出る「賞金首」になり、倒すと3点もらえます。時間切れのときに点が一番多い人の勝ち。何人でも遊べ、チーム戦にもできます。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>コイン集め</b></div><p>ステージにコインが降ってくるので、触れて拾います（大きいコインは5枚分）。攻撃を受けるとダメージに合わせてコインを落とし（1回に最大5枚）、撃墜されると持っているコインの半分がステージの中央にばらまかれます。時間切れのときに一番多く持っている人の勝ち。何人でも遊べ、チーム戦にもできます。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>玉入れ</b></div><p>赤と青の2チームに分かれ（タップで選べます）、ボールを攻撃でふっとばして、相手チームのかご（赤は右、青は左）に上から入れると1点。先取点（3・5・7点）か、時間切れで点の多いチームの勝ち。ルールで「相手への攻撃：当たらない」にすると、攻撃はボールにだけ当たります。弱攻撃はかごまで4〜6mくらい、横攻撃は8〜12mくらいから入りやすいです。<b>ねらい方：</b>スティックを斜め上に入れながら攻撃すると山なりに高く（かごに入れやすい）、斜め下に入れながら攻撃すると低く速く飛びます。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>100人組手</b></div><p>1機だけで、次々に出てくる敵を100人倒すとクリア。10人倒すごとに少し回復し、30人倒すと敵が3人に増えます。</p></div>
+       </div>
+       <div class="hp-grid" data-pane="other">
+         <div class="hp-card"><div class="hp-h"><b>アイテム・ステージギミック</b></div><p>ルールで「あり」にすると、アイテムが落ちてきて、触れると使えます。落ちているアイテムの上に効果が書いてあり、効果中は自分の枠の上にしるしが出ます。${ITEM_NAMES.map((n, i) => `<br/>・${n}：${ITEM_INFO[i].effect.replace('！', '')}`).join('')}<br/>ギミックはキャラ別ステージごとに違う仕掛け（強風・レーザー・スクーターなど）で、来る前に予告が出ます。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>クレジット</b></div><p>キャラクター・BGM・効果音はすべてこのゲームのプログラムで作っています。</p></div>
+       </div>
      </div>
      <div class="footer"><button class="btn" id="back">もどる</button><button class="btn primary" id="tut">チュートリアルを始める${progress.tutorialDone ? '' : '（100コイン）'}</button></div>`,
     'overlay',
     (root) => {
+      bindTabs(root, (k) => (howToTab = k));
       root.querySelector('#back')!.addEventListener('click', () => showMenu());
       root.querySelector('#tut')!.addEventListener('click', startTutorial);
     },
@@ -3885,7 +3901,7 @@ function showSettings(): void {
   showScreen(
     `<h2 style="pointer-events:auto">設定</h2>
      <div class="setup-grid">
-       <div class="opt">ボタン（配置・大きさ・濃さ） <button type="button" class="btn small" id="layout">${settings.leftHanded ? '左利き・' : ''}${Object.keys(settings.btnPos).length ? '自分で配置' : '標準の配置'}・大きさ${{ S: '小', M: '中', L: '大' }[settings.btnSize]}（変える）</button></div>
+       <div class="opt">ボタン（配置・大きさ・濃さ） <button type="button" class="btn small" id="layout">${settings.leftHanded ? '左利き・' : ''}${Object.keys(settings.btnPos).length ? '自分で配置' : '標準の配置'}・${{ S: '小', M: '中', L: '大' }[settings.btnSize]}サイズ ›</button></div>
        <div class="opt">画質 ${seg('q', [['low', '軽さ優先'], ['high', 'きれい']], settings.quality)}</div>
        <div class="opt">画質の自動調整（重いとき軽さ優先に） ${seg('aq', [['on', 'する'], ['off', 'しない']], settings.autoQuality ? 'on' : 'off')}</div>
        <div class="opt">スティック上でジャンプ ${seg('tj', [['on', 'する'], ['off', 'しない']], settings.tapJump ? 'on' : 'off')}</div>
@@ -5577,7 +5593,7 @@ function showLobby(): void {
        ${isHost && !tourOn && l.rules.teams && teamCount < 2 ? '<span class="muted">2チーム以上に分けてください</span>' : ''}
        ${isHost && tourOn && !tourLive && l.players.length < 3 ? '<span class="muted">トーナメントは3人から（CPUを足せます）</span>' : ''}
        ${isHost && bbUneven ? `<span class="muted">野球は赤・青を同じ人数にしてください（今は赤${bbRed}人・青${l.players.length - bbRed}人。CPUを足すか、チームを変えてください）</span>` : ''}
-       ${isHost ? `<span class="rule-sum">${tourOn ? `トーナメント（3位決定戦${l.tourThird !== false ? 'あり' : 'なし'}）・` : ''}${esc(ruleSummary(l.rules, l.stageId, cpus.length, cpuLevel, true))}</span>` : ''}
+       ${isHost ? `<span class="rule-sum">${ruleSummaryHtml([...(tourOn ? [`トーナメント（3位決定戦${l.tourThird !== false ? 'あり' : 'なし'}）`] : []), ...ruleSummaryParts(l.rules, l.stageId, cpus.length, cpuLevel, true)])}</span>` : ''}
        ${isHost && !tourLive ? `<span class="ready-count ${allReady ? 'all' : ''}">準備OK ${readyN}/${humanN}${notReady ? '（全員そろうと始められます）' : ''}</span>` : ''}
        ${isHost && !tourLive ? `<button class="btn primary ${allReady && canStart ? 'glow' : ''}" id="start" ${canStart ? '' : 'disabled'}>${startLabel}</button>` : ''}
        ${tourLive && !net.spectating ? `<span class="ready-count ${okN === okHumans.length ? 'all' : ''}">OK ${okN}/${okHumans.length}人</span><button class="btn ${myOk ? 'on-toggle' : 'primary'}" id="tour-ok">${myOk ? 'OK（取り消す）' : 'OK！'}</button>` : ''}
@@ -5758,17 +5774,28 @@ startDemo();
 showTitle();
 requestAnimationFrame(loop);
 
-// 野球のスタジアム選択の小さな画像を、起動後の空き時間に先に作っておく（開いたときに待たせない）
+// ステージ選択・野球のスタジアム選択の小さな画像を、起動後の空き時間に先に作っておく（開いたときに無地で待たせない）。
+// 1枚ずつ作り、試合中は作らない（作るときに一瞬止まるため）
 {
-  const ids = STADIUMS.filter((s) => s.id !== 'random').map((s) => s.id);
+  const jobs: (() => void)[] = [
+    ...STAGES.map((st) => () => {
+      if (!renderer.cachedThumbnail(st.id)) renderer.stageThumbnail(st);
+    }),
+    ...STADIUMS.filter((s) => s.id !== 'random').map((s) => () => {
+      if (!renderer.cachedThumbnail(`bb-${s.id}`)) renderer.stadiumThumbnail(s.id);
+    }),
+  ];
   const idle = (f: () => void) => ('requestIdleCallback' in window ? (window as unknown as { requestIdleCallback: (cb: () => void, o?: { timeout: number }) => void }).requestIdleCallback(f, { timeout: 3000 }) : setTimeout(f, 200));
   const step = () => {
-    const id = ids.shift();
-    if (!id) return;
-    if (!renderer.cachedThumbnail(`bb-${id}`)) renderer.stadiumThumbnail(id);
+    if (!jobs.length) return;
+    if (bbScreen || (session && session.kind !== 'demo' && !resultsShown)) {
+      setTimeout(() => idle(step), 3000);
+      return;
+    }
+    jobs.shift()!();
     idle(step);
   };
-  setTimeout(() => idle(step), 4000);
+  setTimeout(() => idle(step), 3000);
 }
 
 // 開発・自動テスト用（ブラウザのコンソールから状態を確認できる）

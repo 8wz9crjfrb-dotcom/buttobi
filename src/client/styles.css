@@ -87,9 +87,10 @@ body {
 }
 
 .screen.overlay {
-  background: rgba(10, 12, 30, 0.72);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  /* 裏の3D背景（看板の文字など）が見出しや文字とぶつからないよう、しっかり暗くぼかす */
+  background: rgba(10, 12, 30, 0.84);
+  backdrop-filter: blur(7px);
+  -webkit-backdrop-filter: blur(7px);
 }
 
 .screen h2 {
@@ -469,6 +470,15 @@ input[inputmode='numeric'] {
   font-size: 20px;
   font-weight: 800;
   text-shadow: 0 2px 0 rgba(0, 0, 0, 0.5);
+  /* ステージの絵や文字に重なっても読めるよう、半透明の暗い台を敷く */
+  background: rgba(10, 12, 30, 0.55);
+  padding: 1px 12px 2px;
+  border-radius: 999px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.hud-timer:empty {
+  visibility: hidden;
 }
 
 .hud-area {
@@ -2299,6 +2309,18 @@ table.rec td:first-child {
   background: linear-gradient(90deg, rgba(10, 12, 30, 0.12) 0%, rgba(10, 12, 30, 0.04) 42%, rgba(10, 12, 30, 0.72) 68%);
   overflow: hidden;
 }
+/* 上の段（ロゴ・コイン・ボタン）の裏を暗くして、背景の看板の文字とぶつからないように */
+.screen.menu-screen::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: calc(84px + var(--safe-t));
+  background: linear-gradient(rgba(10, 12, 30, 0.7), rgba(10, 12, 30, 0.35) 55%, rgba(10, 12, 30, 0));
+  pointer-events: none;
+  z-index: 0;
+}
 .m-top {
   position: absolute;
   top: calc(10px + var(--safe-t));
@@ -2357,6 +2379,7 @@ table.rec td:first-child {
 }
 .m-btn {
   appearance: none;
+  container-type: inline-size;
   border: 0;
   position: relative;
   flex: 1;
@@ -3582,14 +3605,15 @@ table.rec td:first-child {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
-
-/* タブで分けたステージ一覧：1列に詰めず、大きめの絵で何段かに並べる */
-[data-pane='stage'] .stages {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 8px;
+.rule-sum .rs {
+  white-space: nowrap;
 }
-/* 名前は必ず1行（画面の幅に合わせて文字を小さく、入りきらなければ「…」） */
-[data-pane='stage'] .stage-card .nm,
+
+/* タブで分けたステージ一覧：おまかせ＋13ステージ＝14枚を、7列×2段にそろえる（最後の1枚が下のボタンに隠れないように） */
+[data-pane='stage'] .stages {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 7px;
+}
 [data-pane='stage'] .stage-card .who {
   white-space: nowrap;
   overflow: hidden;
@@ -3598,16 +3622,26 @@ table.rec td:first-child {
   overflow-wrap: normal;
   letter-spacing: -0.04em;
 }
+/* 名前は省略しないで、入りきらなければ2行まで折り返す */
 [data-pane='stage'] .stage-card .nm {
-  font-size: min(13px, 1.24vw);
+  font-size: clamp(9.5px, 1.24vw, 13px);
+  line-height: 1.2;
+  letter-spacing: -0.04em;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  /* 「の」「・」の所（<wbr>）で折り返し、言葉の途中では切らない（入りきらないときだけ途中で折る） */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 [data-pane='stage'] .stage-card .who {
-  font-size: min(10px, 1.12vw);
+  font-size: clamp(8px, 1.12vw, 10px);
 }
 /* 2段がスクロールなしで収まるよう、画面の高さが低いときは絵を横長にする */
 [data-pane='stage'] .stage-card .thumb {
   aspect-ratio: auto;
-  height: min(calc((100vw - 120px) / 6 * 9 / 16), calc((100dvh - 240px) / 2));
+  height: min(calc((100vw - 140px) / 7 * 9 / 16), calc((100dvh - 270px) / 2));
 }
 
 /* 野球のスタジアム：数が少ないので5列。名前・説明は見切れないよう折り返す（名前は2行まで） */
@@ -7945,4 +7979,122 @@ body.bb-flying #pause-btn {
 #next.decided {
   transform: scale(1.06);
   filter: brightness(1.2);
+}
+
+/* メニューのボタンが狭いとき（小さいスマホの横持ち）：見出しが「…」で切れないよう、
+   アイコンと余白を詰め、ミッションの「0/3」はボタンの右上の角に載せる */
+@container (max-width: 270px) {
+  .m-btn .m-ic {
+    width: 38px;
+    height: 38px;
+  }
+  .m-btn .m-ic svg {
+    width: 26px;
+    height: 26px;
+  }
+  .m-btn .m-prog {
+    position: absolute;
+    top: 5px;
+    right: 8px;
+    padding: 0 6px;
+    font-size: 10px;
+  }
+}
+
+/* 設定：ボタン配置の変更ボタンは1行で */
+#layout {
+  white-space: nowrap;
+}
+
+/* キャラ選択：小さいスマホでも説明・技が読める大きさに（入りきらない分は説明の所だけスクロール） */
+@media (max-height: 480px) {
+  .charsel-screen .char-detail {
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .charsel-screen .cd-moves {
+    gap: 1px 10px;
+  }
+  .charsel-screen .cd-moves .key {
+    font-size: 10.5px;
+  }
+  .charsel-screen .char-detail .tag {
+    font-size: 10.5px;
+  }
+}
+
+/* 遊び方：タブで分け、項目ごとのカードを2列に並べる */
+.help:has(> .hp-grid) {
+  max-width: none;
+}
+.hp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+  align-items: start;
+}
+.hp-card {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 8px 12px 10px;
+}
+.hp-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  margin-bottom: 2px;
+}
+.hp-card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+/* ボタンの絵（試合中のボタンと同じ色） */
+.hp-btn {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 900;
+  color: #fff;
+}
+.hp-btn.a {
+  background: #e5484d;
+}
+.hp-btn.b {
+  background: #4f8cff;
+}
+.hp-btn.g {
+  background: #8a63d2;
+  box-shadow: inset 0 0 0 5px #8a63d2, inset 0 0 0 7px rgba(255, 255, 255, 0.85);
+}
+.hp-btn.stick {
+  background: rgba(255, 255, 255, 0.15);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.5);
+  position: relative;
+}
+.hp-btn.stick::after {
+  content: '';
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.9);
+}
+@media (max-height: 480px) {
+  .hp-card {
+    padding: 6px 10px 8px;
+  }
+  .hp-h {
+    font-size: 14px;
+  }
+  .hp-card p {
+    font-size: 12px;
+    line-height: 1.55;
+  }
 }
