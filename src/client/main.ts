@@ -2034,7 +2034,7 @@ function stadiumCards(selected: string | undefined): string {
   const cur = STADIUMS.some((s) => s.id === selected) ? selected : STADIUMS[0].id;
   return `<div class="stages stadiums">${STADIUMS.map(
     (s) => `<div class="stage-card ${s.id === 'random' ? 'random' : ''} ${s.id === cur ? 'on' : ''}" data-stadium="${s.id}">
-      <div class="thumb" style="background:${s.thumb}">${(() => {
+      <div class="thumb ${s.id === 'random' ? '' : 'loading'}" style="${s.id === 'random' ? `background:${s.thumb}` : ''}">${(() => {
         // おまかせは、ステージのおまかせと同じ虹色に「?」
         if (s.id === 'random') return '<span class="rnd">?</span>';
         // 実際の球場を描いた画像（作り済みならすぐ出す）
@@ -5587,6 +5587,19 @@ setTimeout(() => void checkVersion(), 5000);
 startDemo();
 showTitle();
 requestAnimationFrame(loop);
+
+// 野球のスタジアム選択の小さな画像を、起動後の空き時間に先に作っておく（開いたときに待たせない）
+{
+  const ids = STADIUMS.filter((s) => s.id !== 'random').map((s) => s.id);
+  const idle = (f: () => void) => ('requestIdleCallback' in window ? (window as unknown as { requestIdleCallback: (cb: () => void, o?: { timeout: number }) => void }).requestIdleCallback(f, { timeout: 3000 }) : setTimeout(f, 200));
+  const step = () => {
+    const id = ids.shift();
+    if (!id) return;
+    if (!renderer.cachedThumbnail(`bb-${id}`)) renderer.stadiumThumbnail(id);
+    idle(step);
+  };
+  setTimeout(() => idle(step), 4000);
+}
 
 // 開発・自動テスト用（ブラウザのコンソールから状態を確認できる）
 (window as unknown as { __buttobi: unknown }).__buttobi = {
