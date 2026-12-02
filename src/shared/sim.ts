@@ -53,7 +53,12 @@ import {
 } from './types';
 
 export const DT = 1 / 60;
-export const COUNTDOWN_FRAMES = 150;
+/** 試合の始まりの、3・2・1 のカウントダウン（フレーム） */
+export const COUNT_MAIN = 150;
+/** カウントダウンの前の、VS 画面を見せる間（フレーム）。この間はだれも動けない */
+export const INTRO_FRAMES = 80;
+/** 試合が始まるまで（VS 画面の間＋カウントダウン） */
+export const COUNTDOWN_FRAMES = INTRO_FRAMES + COUNT_MAIN;
 const END_DELAY = 120;
 const SHIELD_MAX = 50;
 const KO_CREDIT_FRAMES = 600;

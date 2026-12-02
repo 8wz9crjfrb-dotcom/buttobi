@@ -11,9 +11,9 @@ import { Highlight, type ClipFrame } from './highlight';
 import { ITEM_COST, ITEM_DUP_REFUND, itemCounts, ownsBg, pullItems, stampTier, type ItemPull } from './items';
 import { MAX_PLAYERS, PREDICT_FRAMES, PREDICT_REWARD, predictCoins, predictOdds, STAMPS, isRoomCode, type LobbyInfo, type TourInfo } from '../shared/protocol';
 import { matchAt, nextMatch, roundName, THIRD } from '../shared/tournament';
-import { ballBaskets, COUNTDOWN_FRAMES, HORDE, Sim, type Fighter } from '../shared/sim';
+import { ballBaskets, COUNT_MAIN, COUNTDOWN_FRAMES, HORDE, Sim, type Fighter } from '../shared/sim';
 import { moveOf, VAULT } from '../shared/moves';
-import { RANDOM_STAGE, resolveStage, STAGES, getStage, stageForMatch } from '../shared/stages';
+import { platformAt, RANDOM_STAGE, resolveStage, STAGES, getStage, stageForMatch } from '../shared/stages';
 import { BTN_B, BTN_JUMP, BTN_SHIELD, DEFAULT_HP, isTwoTeam, TEAM_COUNT, type GameEvent, type InputState, type MatchRules, type MatchSetup, type PlayerSetup, type ResultEntry, type ViewState } from '../shared/types';
 import { Music, Sfx, type TrackId } from './audio';
 import { Hud } from './hud';
@@ -278,10 +278,25 @@ class NetSession implements Session {
     const view = this.net.view();
     if (!view || !pred) return { view, events };
     const me = pred.view();
+    // 自分のキャラは少し先の時間まで動かして見せている。動く床に乗っているときは、床を描く時間（サーバーの時間）の床の位置に合わせる
+    // （合わせないと、床が上下・左右に動く分だけ、床から浮いたり沈んだりして見える）
+    let px = 0;
+    let py = 0;
+    if (pred.sim.frame !== view.frame) {
+      for (const p of pred.sim.stage.platforms) {
+        if (!p.movePeriod) continue;
+        const ahead = platformAt(p, pred.sim.frame);
+        if (me.x < ahead.x1 - 0.2 || me.x > ahead.x2 + 0.2 || Math.abs(me.y - ahead.y) > 0.02) continue;
+        const now = platformAt(p, view.frame);
+        px = now.x1 - ahead.x1;
+        py = now.y - ahead.y;
+        break;
+      }
+    }
     const merged: ViewState = {
       ...view,
       fighters: view.fighters.map((f) =>
-        f.slot === this.mySlot ? { ...me, x: me.x + this.offX, y: me.y + this.offY, kos: f.kos, falls: f.falls, out: f.out } : f,
+        f.slot === this.mySlot ? { ...me, x: me.x + this.offX + px, y: me.y + this.offY + py, kos: f.kos, falls: f.falls, out: f.out } : f,
       ),
     };
     return { view: merged, events };
@@ -448,22 +463,29 @@ function showVersus(setup: MatchSetup, faces: Record<number, string>, mySlot: nu
   } else if (setup.players.length === 2) {
     html = `<div class="vs-side left">${card(setup.players[0])}</div><div class="vs-mark">VS</div><div class="vs-side right">${card(setup.players[1])}</div>`;
   } else {
-    // 3人以上のバトルロイヤル：横に並べて、間に VS
-    html = `<div class="vs-row">${setup.players.map((p, i) => `${i ? '<i class="vs-mini">VS</i>' : ''}${card(p)}`).join('')}</div>`;
+    // 3人以上のバトルロイヤル：3人までは横1列。4人以上は2段に分けて（上の段を多く・同じ数ずつ）、間に VS
+    const ps = setup.players;
+    if (ps.length <= 3) html = `<div class="vs-row">${ps.map((p, i) => `${i ? '<i class="vs-mini">VS</i>' : ''}${card(p)}`).join('')}</div>`;
+    else {
+      const top = Math.ceil(ps.length / 2);
+      html = `<div class="vs-grid"><div class="vs-row">${ps.slice(0, top).map(card).join('')}</div><div class="vs-mark small">VS</div><div class="vs-row">${ps.slice(top).map(card).join('')}</div></div>`;
+    }
   }
   el.innerHTML = `<div class="vs-band"></div>${html}`;
   document.getElementById('app')!.appendChild(el);
   vsEl = el;
   sfx.beep(true);
   setTimeout(() => sfx.buff(), 250);
-  // カウントダウンの前半だけ見せる（試合の時間は変えない）
+  // カウントダウン（3・2・1）が始まったら消す（loop で見る）。念のため時間でも消す
+  setTimeout(() => hideVersus(el), 3000);
+}
+function hideVersus(el: HTMLElement | null = vsEl): void {
+  if (!el || el.classList.contains('out')) return;
+  el.classList.add('out');
   setTimeout(() => {
-    el.classList.add('out');
-    setTimeout(() => {
-      el.remove();
-      if (vsEl === el) vsEl = null;
-    }, 300);
-  }, 1250);
+    el.remove();
+    if (vsEl === el) vsEl = null;
+  }, 300);
 }
 
 // ---------------------------------------------------------------------------
@@ -937,6 +959,8 @@ function loop(t: number): void {
     // 撃墜ハイライト用に、試合の場面を覚えておく（練習・100人組手・チュートリアルは除く）
     if (session.kind !== 'demo' && r.view && !session.setup.rules.horde && !(session instanceof LocalSession && session.training)) highlight.record(r.view, events, dt);
     if (session.kind !== 'demo' && lastView) {
+      // VS 画面は、3・2・1 が始まったら消す
+      if (vsEl && lastView.countdown <= COUNT_MAIN) hideVersus();
       hud.update(lastView, events);
       updateCooldownUI(session.myFighter());
       if (session.kind === 'net') hud.setNetInfo(net.connected ? `通信 ${Math.round(net.rtt)}ms${net.where ? `（${coloName(net.where)}）` : ''}` : '再接続中…');
@@ -1075,10 +1099,11 @@ function playEvents(events: GameEvent[], mySlot: number | null, view: ViewState)
     else if (e.k === 'pull') sfx.notify();
     else if (e.k === 'finish') sfx.finish();
   }
-  const c = view.countdown > 100 ? 3 : view.countdown > 50 ? 2 : view.countdown > 0 ? 1 : 0;
+  // VS 画面の間（3 より前）は鳴らさない
+  const c = view.countdown > COUNT_MAIN ? 4 : view.countdown > 100 ? 3 : view.countdown > 50 ? 2 : view.countdown > 0 ? 1 : 0;
   if (c !== lastCountdownBeep) {
-    if (c > 0) sfx.beep(false);
-    else if (lastCountdownBeep > 0) sfx.beep(true);
+    if (c > 0 && c < 4) sfx.beep(false);
+    else if (c === 0 && lastCountdownBeep > 0 && lastCountdownBeep < 4) sfx.beep(true);
     lastCountdownBeep = c;
   }
 }
@@ -2005,10 +2030,7 @@ function showCharSelect(o: CharSelectOptions): void {
             return;
           }
           renderer.showPreview(picked, o.slot, myCostume(picked));
-          // 選んだら、くるっと回って決めポーズ（ジングルといっしょに）
-          renderer.previewAction(false);
           sfx.jingle(picked);
-          sfx.swap();
         }),
       );
       // 衣装を選ぶ（持っている衣装だけ）
@@ -2025,12 +2047,21 @@ function showCharSelect(o: CharSelectOptions): void {
       // 左側をなぞるとキャラが回る。タップするとアクション
       bindPreviewSpin(root);
       root.querySelector('#back')!.addEventListener('click', o.onBack);
+      let deciding = false;
       root.querySelector('#next')!.addEventListener('click', () => {
+        if (deciding) return;
         // おまかせは「オンラインで使う」印だけ付けて、ふだんのキャラ（CPU戦など）はそのまま
         if (o.allowRandom) settings.onlineRandom = picked === RANDOM_CHAR;
         if (picked !== RANDOM_CHAR) settings.charId = picked;
         saveSettings(settings);
-        o.onNext(picked);
+        // 決定：くるっと回って決めポーズ（効果音つき）を見せてから次へ
+        if (picked === RANDOM_CHAR) return o.onNext(picked);
+        deciding = true;
+        root.querySelector('#next')!.classList.add('decided');
+        renderer.previewAction(false);
+        sfx.swap();
+        sfx.jingle(picked);
+        setTimeout(() => o.onNext(picked), 750);
       });
     },
   );
@@ -2392,12 +2423,14 @@ function showTitle(): void {
         requestAnimationFrame(() => {
           if (!root.isConnected) return;
           const ids = CHARACTERS.filter((c) => !HIDDEN_CHARS.includes(c.id)).map((c) => c.id);
-          const img = document.createElement('img');
-          img.className = 'title-lineup';
-          img.alt = '';
-          img.draggable = false;
-          img.src = renderer.lineup(ids);
-          root.prepend(img);
+          // キャラごとに決めポーズの動きをパラパラ漫画のように切り替え、少しずつずらして弾ませる
+          const sheets = renderer.lineupFrames(ids);
+          const row = document.createElement('div');
+          row.className = 'title-lineup';
+          row.innerHTML = ids
+            .map((id, i) => `<div class="tl-ch" style="--d:${(i * 0.17).toFixed(2)}s;--s:${(1.5 + (i % 3) * 0.15).toFixed(2)}s"><i style="background-image:url(${sheets.get(id)})"></i></div>`)
+            .join('');
+          root.prepend(row);
         }),
       );
       root.querySelector('#go')!.addEventListener('click', () => {

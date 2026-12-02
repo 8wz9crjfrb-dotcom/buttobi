@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { areaColor, ballTeamOf, getCharacter, ITEM_COLORS, ITEM_INFO, ITEM_NAMES, playerColor, SLOT_COLORS, TAUNT_LINES, TEAM_COLORS } from '../shared/characters';
 import { platformAt, type StageDef } from '../shared/stages';
 import { TETHER } from '../shared/moves';
-import { BALL, ballBaskets, COUNTDOWN_FRAMES, gimmickAt, gimmickPhase, isSlippery, ROULETTE, SIZE_REQ, WARP, warpSpots } from '../shared/sim';
+import { BALL, ballBaskets, COUNT_MAIN, COUNTDOWN_FRAMES, gimmickAt, gimmickPhase, isSlippery, ROULETTE, SIZE_REQ, WARP, warpSpots } from '../shared/sim';
 import { THROW } from '../shared/ballThrow';
 import { GIMMICK, VAULT } from '../shared/moves';
 import { FX_BIG, FX_SMALL, FX_SPEED, FX_WARPCD, type GameEvent, type MatchSetup, type ViewFighter, type ViewState } from '../shared/types';
@@ -631,64 +631,65 @@ export class GameRenderer {
     return url;
   }
 
-  private lineupUrl = '';
-  /** タイトル画面：キャラたちが決めポーズで横に並んだ絵（1回だけ描いて使い回す） */
-  lineup(charIds: string[]): string {
-    if (this.lineupUrl) return this.lineupUrl;
+  private lineupSheets: Map<string, string> | null = null;
+  /**
+   * タイトル画面：キャラごとに、決めポーズの動きを数コマ横に並べた絵（パラパラ漫画のように切り替えて動かす）。
+   * 1回だけ描いて使い回す。1コマは CELL_W × CELL_H
+   */
+  lineupFrames(charIds: string[], frames = 8): Map<string, string> {
+    if (this.lineupSheets) return this.lineupSheets;
+    const CW = 120;
+    const CH = 160;
     const scene = new THREE.Scene();
     scene.add(new THREE.HemisphereLight(0xffffff, 0x556070, 1.9));
     const keyL = new THREE.DirectionalLight(0xffffff, 2.2);
     keyL.position.set(-2, 4, 6);
     scene.add(keyL);
-    const models: FighterModel[] = [];
-    const n = charIds.length;
-    const gap = 1.15;
-    charIds.forEach((id, i) => {
-      const def = getCharacter(id);
-      const model = new FighterModel(def, getCostume(undefined, id), 0xffffff);
-      model.showMarker = false;
-      model.previewTurn = 0;
-      model.setVictory(true);
-      // まん中ほど手前、はしほど奥（ゆるい弧に並べる）
-      const u = i - (n - 1) / 2;
-      scene.add(model.root);
-      const fake: ViewFighter = {
-        slot: 0, x: u * gap, y: 0, facing: u < 0 ? 1 : -1, state: 'idle', stateTime: 0, move: null, moveFrame: 0,
-        damage: 0, stocks: 0, invuln: false, shield: 1, charge: 0, kos: 0, falls: 0, out: false, poison: false, fx: 0,
-      };
-      // キャラごとに少しずらした時間で、決めポーズの違う瞬間を描く（何回か進めてポーズに入らせる）
-      for (let k = 0; k < 40; k++) model.update(fake, def, 0.6 + i * 0.37 + k / 60, 1 / 60);
-      // まん中ほど手前、はしほど奥（ゆるい弧に並べる）
-      model.root.position.z = -Math.abs(u) * 0.18;
-      models.push(model);
-    });
-    const W = 1200;
-    const H = 230;
-    const cam = new THREE.PerspectiveCamera(16, W / H, 0.1, 100);
-    cam.position.set(0, 1.05, (n * gap + 0.6) / 2 / Math.tan((16 * Math.PI) / 360) / (W / H) + 1);
-    cam.lookAt(0, 1.02, 0);
+    const cam = new THREE.PerspectiveCamera(30, CW / CH, 0.1, 50);
     const pr = this.renderer.getPixelRatio();
     const size = this.renderer.getSize(new THREE.Vector2());
     const prevClear = this.renderer.getClearAlpha();
-    // 画面より大きく描けないので、キャンバスの大きさに合わせて縮めて描く
-    const vw = Math.min(W, Math.floor(size.x));
-    const vh = Math.round((vw * H) / W);
     this.renderer.setClearAlpha(0);
-    this.renderer.setViewport(0, 0, vw, vh);
-    this.renderer.setScissor(0, 0, vw, vh);
-    this.renderer.setScissorTest(true);
-    this.renderer.render(scene, cam);
-    const c = document.createElement('canvas');
-    c.width = vw * pr;
-    c.height = vh * pr;
+    const out = new Map<string, string>();
     const gl = this.renderer.domElement;
-    c.getContext('2d')!.drawImage(gl, 0, gl.height - vh * pr, vw * pr, vh * pr, 0, 0, vw * pr, vh * pr);
+    for (const id of charIds) {
+      const def = getCharacter(id);
+      const model = new FighterModel(def, getCostume(undefined, id), 0xffffff);
+      model.showMarker = false;
+      model.previewTurn = 0.3;
+      model.setVictory(true);
+      scene.add(model.root);
+      const fake: ViewFighter = {
+        slot: 0, x: 0, y: 0, facing: 1, state: 'idle', stateTime: 0, move: null, moveFrame: 0,
+        damage: 0, stocks: 0, invuln: false, shield: 1, charge: 0, kos: 0, falls: 0, out: false, poison: false, fx: 0,
+      };
+      const s = def.scale;
+      cam.position.set(0.1, 1.0 * s, 4.4 * s);
+      cam.lookAt(0, 0.95 * s, 0);
+      const sheet = document.createElement('canvas');
+      sheet.width = CW * frames;
+      sheet.height = CH;
+      const sg = sheet.getContext('2d')!;
+      // 決めポーズの1周（約1.6秒）を frames コマに分けて描く
+      let t = 0.4;
+      for (let k = 0; k < 30; k++) model.update(fake, def, (t += 1 / 60), 1 / 60);
+      for (let f = 0; f < frames; f++) {
+        for (let k = 0; k < 12; k++) model.update(fake, def, (t += 1 / 60), 1 / 60);
+        this.renderer.setViewport(0, 0, CW, CH);
+        this.renderer.setScissor(0, 0, CW, CH);
+        this.renderer.setScissorTest(true);
+        this.renderer.render(scene, cam);
+        sg.drawImage(gl, 0, gl.height - CH * pr, CW * pr, CH * pr, f * CW, 0, CW, CH);
+      }
+      scene.remove(model.root);
+      model.dispose();
+      out.set(id, sheet.toDataURL('image/png'));
+    }
     this.renderer.setScissorTest(false);
     this.renderer.setViewport(0, 0, size.x, size.y);
     this.renderer.setClearAlpha(prevClear);
-    for (const m of models) m.dispose();
-    this.lineupUrl = c.toDataURL('image/png');
-    return this.lineupUrl;
+    this.lineupSheets = out;
+    return out;
   }
 
   private bodies = new Map<string, string>();
@@ -2701,7 +2702,8 @@ export class GameRenderer {
     const sx = (Math.random() - 0.5) * this.shake;
     const sy = (Math.random() - 0.5) * this.shake;
     // 試合開始のカウントダウンの間：ステージ全体を少し斜め上の遠くから見せて、だんだんキャラに寄る
-    const ic = view.countdown > 0 && !view.ended ? Math.min(1, view.countdown / COUNTDOWN_FRAMES) : 0;
+    // VS 画面の間は引いたまま、3・2・1 の間にキャラへ寄る
+    const ic = view.countdown > 0 && !view.ended ? Math.min(1, view.countdown / COUNT_MAIN) : 0;
     if (ic > 0) {
       const w = ic * ic * (3 - 2 * ic);
       const mx = (m.x1 + m.x2) / 2;

@@ -3,7 +3,7 @@
 import { BOUNTY, VAULT } from '../shared/moves';
 import { getStage } from '../shared/stages';
 import { areaColor, ballTeamOf, getCharacter, playerColor, TEAM_COLORS, TEAM_NAMES } from '../shared/characters';
-import { COUNTDOWN_FRAMES, respawnWait } from '../shared/sim';
+import { COUNT_MAIN, COUNTDOWN_FRAMES, respawnWait } from '../shared/sim';
 import { ballStats } from '../shared/ballThrow';
 import { clashMark } from './icons';
 import { buffSvg } from './buffIcons';
@@ -457,10 +457,13 @@ export class Hud {
       this.revive.textContent = rv;
       this.revive.classList.toggle('hidden', !rv);
     }
-    this.stageTitle.classList.toggle('show', (this.afterVs ? v.countdown > 6 && v.countdown < 80 : v.countdown > 45) && !v.ended && !!this.stageTitle.innerHTML);
+    // ステージ名：VS 画面のあと（3・2 の間）。VS 画面を出さないとき（100人組手など）は始めから
+    this.stageTitle.classList.toggle('show', (this.afterVs ? v.countdown <= COUNT_MAIN && v.countdown > 45 : v.countdown > 45) && !v.ended && !!this.stageTitle.innerHTML);
     let c = '';
-    if (v.countdown > 0) c = v.countdown > 100 ? '3' : v.countdown > 50 ? '2' : '1';
-    else if (v.frame < 210) c = 'GO!';
+    // VS 画面の間は数字を出さない
+    if (v.countdown > COUNT_MAIN) c = '';
+    else if (v.countdown > 0) c = v.countdown > 100 ? '3' : v.countdown > 50 ? '2' : '1';
+    else if (v.frame < COUNTDOWN_FRAMES + 60) c = 'GO!';
     // 延長戦が始まった瞬間：中央に「延長中！」（2秒ほど）
     if (v.overtime && !v.ended && v.frame - (this.overtimeFrom ??= v.frame) < 120) c = '延長中！';
     if (!v.overtime) this.overtimeFrom = undefined;
