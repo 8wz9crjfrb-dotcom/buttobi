@@ -1016,13 +1016,16 @@ export class Room extends DurableObject<Env> {
 
   /** ステージおまかせなら、先にルーレットを見せてから試合を始める */
   private startWithRoulette(setup: MatchSetup): void {
-    if (this.lobby?.stageId !== RANDOM_STAGE || setup.rules.mode === 'baseball') return this.startMatch(setup);
+    // 野球はスタジアムおまかせのとき、ほかはステージおまかせのとき
+    const bb = setup.rules.mode === 'baseball';
+    const bbRandom = bb && !(STADIUM_IDS as readonly string[]).includes(setup.rules.bbStadium ?? '');
+    if (bb ? !bbRandom : this.lobby?.stageId !== RANDOM_STAGE) return this.startMatch(setup);
     this.rouletteSetup = setup;
     if (this.lobby) {
       this.lobby.again = [];
       for (const h of this.lobby.humans) h.ready = false;
     }
-    this.broadcast({ t: 'roulette', stageId: setup.stageId });
+    this.broadcast(bb ? { t: 'roulette', stageId: resolveStadium(setup.rules.bbStadium, setup.seed), stadium: true } : { t: 'roulette', stageId: setup.stageId });
     setTimeout(() => {
       if (this.rouletteSetup !== setup) return;
       this.rouletteSetup = null;

@@ -31,7 +31,7 @@ export interface NetHandlers {
   /** 野球の状態と出来事 */
   onBBSnap(s: Record<string, unknown>, ev: unknown[]): void;
   /** ステージおまかせのルーレット */
-  onRoulette(stageId: string): void;
+  onRoulette(stageId: string, stadium: boolean): void;
   /** 乱入アイテムが落とされた */
   onDropped(name: string, kind: number, used: string[]): void;
 }
@@ -278,7 +278,7 @@ export class NetClient {
         this.handlers.onStamp(m.slot, m.name, m.id, !!m.pic, m.tier ?? 4);
         break;
       case 'roulette':
-        this.handlers.onRoulette(String(m.stageId));
+        this.handlers.onRoulette(String(m.stageId), !!m.stadium);
         break;
       case 'dropped':
         this.handlers.onDropped(String(m.n ?? ''), Number(m.kind) | 0, Array.isArray(m.used) ? m.used : []);

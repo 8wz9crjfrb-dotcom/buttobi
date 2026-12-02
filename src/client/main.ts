@@ -452,9 +452,9 @@ function startBaseball(me: MatchSetup['players'][number], cpus: MatchSetup['play
   // 先攻・後攻（ランダムなら毎試合ランダム）
   const meFirst = first === 'a' ? true : first === 'b' ? false : Math.random() < 0.5;
   const seed = (Math.random() * 1e9) | 0;
-  // ランダムの球場は、試合ごとに決める（「もう一度」でも選び直す）
+  // おまかせの球場は、試合ごとに決める（「もう一度」でも選び直す）。ルーレットを見せてから始める
   const park = resolveStadium(stadium, seed);
-  openBaseball(
+  const go = () => openBaseball(
     {
       players: [
         { slot: 0, name: me.name, charId: me.charId, costume: me.costume, cpu: false, level: 5, team: meFirst ? 0 : 1 },
@@ -469,6 +469,8 @@ function startBaseball(me: MatchSetup['players'][number], cpus: MatchSetup['play
     false,
     park,
   );
+  if (park !== stadium) stadiumRoulette(park, go);
+  else go();
 }
 
 /** オンラインの野球（試合はサーバーが進め、この端末は届いた状態を表示する。mySlot = -1 は観戦） */
@@ -1953,21 +1955,29 @@ let rouletteEl: HTMLElement | null = null;
 
 /** ステージおまかせのルーレット：ステージのカードを回して、stageId で止める。終わったら done */
 function stageRoulette(stageId: string, done?: () => void): void {
+  const cards = STAGES.map((st) => ({ id: st.id, name: st.name, img: renderer.cachedThumbnail(st.id), bg: `linear-gradient(${hex(st.theme.sky)}, ${hex(st.theme.skyBottom)})` }));
+  roulette('ステージおまかせ', 'ステージ決定！', cards, stageId, done);
+}
+/** スタジアムおまかせのルーレット（野球） */
+function stadiumRoulette(stadiumId: string, done?: () => void): void {
+  const cards = STADIUMS.filter((s) => s.id !== 'random').map((s) => ({ id: s.id, name: s.name, img: renderer.cachedThumbnail(`bb-${s.id}`) ?? renderer.stadiumThumbnail(s.id), bg: s.thumb }));
+  roulette('スタジアムおまかせ', 'スタジアム決定！', cards, stadiumId, done);
+}
+/** おまかせのルーレット：カードを回して、chosen で止める。終わったら done */
+function roulette(title: string, decided: string, cards: { id: string; name: string; img: string | null; bg: string }[], chosen: string, done?: () => void): void {
   rouletteEl?.remove();
   const el = document.createElement('div');
   el.className = 'roulette';
   const card = (id: string) => {
-    const st = getStage(id);
-    const th = st.theme;
-    const img = renderer.cachedThumbnail(st.id);
-    return `<div class="rl-card" style="background:linear-gradient(${hex(th.sky)}, ${hex(th.skyBottom)})">${img ? `<img alt="" src="${img}"/>` : ''}<div class="rl-nm">${st.name}</div></div>`;
+    const c = cards.find((x) => x.id === id) ?? cards[0];
+    return `<div class="rl-card" style="background:${c.bg}">${c.img ? `<img alt="" src="${c.img}"/>` : ''}<div class="rl-nm">${c.name}</div></div>`;
   };
-  el.innerHTML = `<div class="rl-title">ステージおまかせ</div><div class="rl-slot"></div><div class="rl-sub">ルーレット中…</div>`;
+  el.innerHTML = `<div class="rl-title">${title}</div><div class="rl-slot"></div><div class="rl-sub">ルーレット中…</div>`;
   document.getElementById('app')!.appendChild(el);
   rouletteEl = el;
   const slot = el.querySelector<HTMLElement>('.rl-slot')!;
-  const ids = STAGES.map((s) => s.id);
-  // だんだん遅くして、最後に決まったステージで止める
+  const ids = cards.map((c) => c.id);
+  // だんだん遅くして、最後に決まったもので止める
   const steps: number[] = [];
   let t = 0;
   let gap = 60;
@@ -1981,12 +1991,12 @@ function stageRoulette(stageId: string, done?: () => void): void {
     setTimeout(() => {
       if (rouletteEl !== el) return;
       const last = i === steps.length - 1;
-      k = (k + 1 + (ids[(k + 1) % ids.length] === stageId && !last ? 1 : 0)) % ids.length;
-      slot.innerHTML = card(last ? stageId : ids[k]);
+      k = (k + 1 + (ids[(k + 1) % ids.length] === chosen && !last && ids.length > 2 ? 1 : 0)) % ids.length;
+      slot.innerHTML = card(last ? chosen : ids[k]);
       sfx.click();
       if (last) {
         el.classList.add('hit');
-        el.querySelector('.rl-sub')!.textContent = 'ステージ決定！';
+        el.querySelector('.rl-sub')!.textContent = decided;
         sfx.beep(true);
       }
     }, at),
@@ -2023,15 +2033,15 @@ function stageCards(selected: string): string {
 function stadiumCards(selected: string | undefined): string {
   const cur = STADIUMS.some((s) => s.id === selected) ? selected : STADIUMS[0].id;
   return `<div class="stages stadiums">${STADIUMS.map(
-    (s) => `<div class="stage-card ${s.id === cur ? 'on' : ''}" data-stadium="${s.id}">
+    (s) => `<div class="stage-card ${s.id === 'random' ? 'random' : ''} ${s.id === cur ? 'on' : ''}" data-stadium="${s.id}">
       <div class="thumb" style="background:${s.thumb}">${(() => {
-        // ランダムは「？」の絵
-        if (s.id === 'random') return '<span class="rnd-q">？</span>';
+        // おまかせは、ステージのおまかせと同じ虹色に「?」
+        if (s.id === 'random') return '<span class="rnd">?</span>';
         // 実際の球場を描いた画像（作り済みならすぐ出す）
         const done = renderer.cachedThumbnail(`bb-${s.id}`);
         return done ? `<img alt="" src="${done}"/>` : `<img alt="" data-stadium-thumb="${s.id}"/>`;
       })()}</div>
-      <div class="nm">${s.name.replace(/・/g, '・<wbr>').replace(/（/g, '<wbr>（')}</div><div class="who">${s.desc}</div></div>`,
+      <div class="nm">${s.name.replace(/・/g, '・<wbr>').replace(/（/g, '<wbr>（').replace(/(.)スタジアム/g, '$1<wbr>スタジアム')}</div><div class="who">${s.desc}</div></div>`,
   ).join('')}</div>`;
 }
 
@@ -5183,8 +5193,9 @@ const net = new NetClient({
     if (pic) showStamp(slot, name, '', picStamp(id, tier, false));
     else showStamp(slot, name, STAMPS[id] ?? '');
   },
-  onRoulette(stageId) {
-    stageRoulette(stageId);
+  onRoulette(stageId, stadium) {
+    if (stadium) stadiumRoulette(stageId);
+    else stageRoulette(stageId);
   },
   onDropped(name, kind, used) {
     // だれが何を落としたかを全員に知らせる

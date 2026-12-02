@@ -3591,12 +3591,6 @@ table.rec td:first-child {
   display: grid;
   place-items: center;
 }
-.stadiums .rnd-q {
-  font-size: min(40px, 5vw);
-  font-weight: 900;
-  color: #fff;
-  text-shadow: 0 2px 0 #1b1b28, 0 0 10px rgba(0, 0, 0, 0.5);
-}
 
 /* ロビー：準備OK */
 .ready-tag {

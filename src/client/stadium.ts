@@ -144,6 +144,18 @@ export class Stadium {
     this.buildSkyLife();
     this.bake();
     this.scene.add(this.root, this.dyn);
+    // 動く物の位置を一度決めておく（選ぶ画面の小さな画像は1回描くだけなので、最初の位置のまま写らないように）
+    for (const m of this.movers) m(0, 0);
+  }
+  /**
+   * 地面に重ねて貼る物（広場・道路・海など）は、下の地面とちらつかないように「手前に描く」設定にする。
+   * layer が大きいほど上（同じ所に重なっても、上の物が勝つ）
+   */
+  private groundMat<T extends THREE.Material>(m: T, layer: number): T {
+    m.polygonOffset = true;
+    m.polygonOffsetFactor = -layer;
+    m.polygonOffsetUnits = -layer * 4;
+    return m;
   }
 
   /** 動かない物を材質ごとに1つの形にまとめる */
@@ -451,7 +463,6 @@ export class Stadium {
   /** 海（外野スタンドの向こう）と、夕日が海に映る光の道。スタンドの後ろは海沿いの遊歩道 */
   private buildSea(): void {
     const a0 = Math.PI / 2 - 1.5;
-    this.flat(new THREE.RingGeometry(128, 150, 64, 1, a0, 3.0), 0xb89a74, 0.1);
     const [c, g] = this.canvas(256, 256);
     g.fillStyle = '#2c5f8a';
     g.fillRect(0, 0, 256, 256);
@@ -463,7 +474,7 @@ export class Stadium {
     const t = this.tex(c);
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
-    const seaMat = new THREE.MeshLambertMaterial({ map: t });
+    const seaMat = this.groundMat(new THREE.MeshLambertMaterial({ map: t }), 3);
     this.disposables.push(seaMat);
     // 海面のきらめき：模様をゆっくり流す
     this.movers.push((dt) => {
@@ -475,7 +486,9 @@ export class Stadium {
     const sea = this.band(-86, 86, shore, () => 560, seaMat, 0.12, 0.035, 2);
     sea.renderOrder = 1;
     // 遊歩道（スタンドと海の間）と、外野の外の広場の両はし
-    this.band(-86, 86, (d) => this.standOuter(d) - 0.5, shore, this.mat(0xb89a74), 0.1, 0.05, 2);
+    const walkMat = this.groundMat(new THREE.MeshLambertMaterial({ color: 0xb89a74 }), 2);
+    this.disposables.push(walkMat);
+    this.band(-86, 86, (d) => this.standOuter(d) - 0.5, shore, walkMat, 0.1, 0.05, 2);
     // 岸の石垣
     for (let deg = -86; deg < 86; deg += 3) {
       const [xa, za] = this.polar(deg, shore(deg));
@@ -1036,7 +1049,9 @@ export class Stadium {
     // 外側の地面（スタンドの下・街まで）：公園の芝
     this.flat(new THREE.RingGeometry(149, 560, 96), 0x4f8f45, -0.02);
     // フェンスの手前の土の帯（ウォーニングトラック）
-    this.band(-this.foulDeg, this.foulDeg, (d) => this.fenceAt(d) - 4.2, (d) => this.fenceAt(d) - 0.2, this.mat(DIRT_DARK), 0.014, 0.05, 3);
+    const trackMat = this.groundMat(new THREE.MeshLambertMaterial({ color: DIRT_DARK }), 1);
+    this.disposables.push(trackMat);
+    this.band(-this.foulDeg, this.foulDeg, (d) => this.fenceAt(d) - 4.2, (d) => this.fenceAt(d) - 0.2, trackMat, 0.014, 0.05, 3);
     // スタンドの外の広場（敷石）
     const [pc, pg] = this.canvas(64, 64);
     pg.fillStyle = this.kind === 'wall' ? '#b9a68e' : '#c9c4b8';
@@ -1054,12 +1069,13 @@ export class Stadium {
     const pt = this.tex(pc);
     pt.wrapS = THREE.RepeatWrapping;
     pt.wrapT = THREE.RepeatWrapping;
-    const plaza = new THREE.MeshLambertMaterial({ map: pt });
+    const plaza = this.groundMat(new THREE.MeshLambertMaterial({ map: pt }), 2);
     this.disposables.push(plaza);
     // 内野スタンドの外（ホームの後ろ側）：球場のまわりは広場、その外は道路まで芝生の公園
     const inR = (d: number) => (d > 128 && d < 232 ? 45 : 52);
     this.band(52, 308, inR, (d) => inR(d) + 16, plaza, 0.03, 0.12, 4);
-    const park = this.mat(0x4f8f45);
+    const park = this.groundMat(new THREE.MeshLambertMaterial({ color: 0x4f8f45 }), 1);
+    this.disposables.push(park);
     this.band(52, 308, (d) => inR(d) + 16, () => 140, park, 0.025, 0.05, 4);
     // 外野スタンドの外（ハーバーは海沿いの遊歩道と海）
     if (this.kind === 'bay') this.buildSea();
@@ -1076,7 +1092,7 @@ export class Stadium {
     const rt = this.tex(rc);
     rt.wrapS = THREE.RepeatWrapping;
     rt.wrapT = THREE.RepeatWrapping;
-    const roadMat = new THREE.MeshLambertMaterial({ map: rt });
+    const roadMat = this.groundMat(new THREE.MeshLambertMaterial({ map: rt }), 3);
     this.disposables.push(roadMat);
     {
       // 道路の uv：幅方向を u、まわる方向を v にする
@@ -1114,7 +1130,7 @@ export class Stadium {
     const lt = this.tex(lc);
     lt.wrapS = THREE.RepeatWrapping;
     lt.wrapT = THREE.RepeatWrapping;
-    const lotMat = new THREE.MeshLambertMaterial({ map: lt });
+    const lotMat = this.groundMat(new THREE.MeshLambertMaterial({ map: lt }), 3);
     this.disposables.push(lotMat);
     this.band(150, 210, () => 156, () => 196, lotMat, 0.012, 0.06, 4);
     const carGeo = new THREE.BoxGeometry(1.8, 1.3, 4);

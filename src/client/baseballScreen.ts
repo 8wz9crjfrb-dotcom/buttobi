@@ -15,7 +15,7 @@ type BoardScene = Pick<StadiumBoard, 'big' | 'bigStyle' | 'sub' | 'ribbon' | 'he
 
 /** 野球のスタジアム（種類はあとで増やす） */
 export const STADIUMS: { id: string; name: string; desc: string; thumb: string }[] = [
-  { id: 'random', name: 'ランダム', desc: 'どの球場になるかお楽しみ', thumb: 'linear-gradient(135deg, #7cc4ff 0 25%, #0a1230 25% 50%, #ff9e5e 50% 75%, #a0503c 75%)' },
+  { id: 'random', name: 'おまかせ', desc: '毎試合ランダム', thumb: 'conic-gradient(from 30deg, #ff5a5a, #ffd23f, #4fd18b, #4f9dff, #c77dff, #ff5a5a)' },
   { id: 'day', name: 'トバセ・スタジアム', desc: '昼の屋外球場', thumb: 'linear-gradient(#7cc4ff 0 45%, #2f8f3a 45% 75%, #c98a4b 75%)' },
   { id: 'night', name: 'トバセ・スタジアム（ナイター）', desc: '照明が光る夜の球場', thumb: 'radial-gradient(circle at 20% 18%, #fffbe0 0 4%, transparent 5%), radial-gradient(circle at 80% 18%, #fffbe0 0 4%, transparent 5%), linear-gradient(#0a1230 0 45%, #2c8a3c 45% 75%, #b8844f 75%)' },
   { id: 'bay', name: 'トバセ・ハーバースタジアム', desc: '海沿いの少し広い球場', thumb: 'linear-gradient(#7a4c9c 0 30%, #ff9e5e 30% 45%, #2c5f8a 45% 55%, #2c8a3c 55% 80%, #b8844f 80%)' },
@@ -1570,8 +1570,9 @@ export class BaseballScreen {
       // 試合の始まり：空撮のように、3塁側の上空からホームの後ろへ回りながら下りてくる（外野の向こうの景色が見えるように）
       const e = fly * fly * (3 - 2 * fly);
       const ang = ((115 + e * 65) * Math.PI) / 180;
-      const r = 175 - e * 75;
-      cp.set(Math.sin(ang) * r, 95 - e * 55, 45 + Math.cos(ang) * r);
+      // 照明塔（高さ約45m）より上を通る
+      const r = 185 - e * 80;
+      cp.set(Math.sin(ang) * r, 118 - e * 56, 45 + Math.cos(ang) * r);
       look.set(0, 6, 62 + e * 8);
       fov = 52;
     } else if (g.finished) {
@@ -1607,8 +1608,11 @@ export class BaseballScreen {
       look.set(0, 1.0, 8);
       fov = 42;
     }
-    if (this.camera.fov !== fov) {
+    // 空撮の間は、手前を描く範囲を広げて、遠くの地面がちらつかないようにする（打席の近くを見るときは手前まで描く）
+    const near = fly >= 0 ? 2 : 0.1;
+    if (this.camera.fov !== fov || this.camera.near !== near) {
       this.camera.fov = fov;
+      this.camera.near = near;
       this.camera.updateProjectionMatrix();
     }
     const snap = this.camPos.lengthSq() === 0 || g.phase === 'ready' || g.phase === 'change';
