@@ -279,6 +279,9 @@ export const BB = {
   safeMargin: 20,
   /** 塁にいた走者が、送球より遅れてもこれ（フレーム）までなら次の塁へ突っ込む（際どいプレーで刺せることがある） */
   runnerDare: 10,
+  /** タッチアップ：外野がフライを捕ってから投げるまでに足す時間（体勢を整える）と、走者が走る判断（送球よりこれ以上遅れそうなら走らない） */
+  flyTransfer: 14,
+  tagDare: 2,
   /** ダブルプレーで、塁で捕ってから1塁へ投げるまで（フレーム） */
   relayTransfer: 12,
   /** 内野がこの距離（m）より塁の近くで捕ったら、投げずに自分で塁を踏む */
@@ -1625,26 +1628,32 @@ function computePlayInner(id: number, h0: HitInit, bases: boolean[], runners: nu
     play.throwArrive = Math.round(tThrow(1));
     play.end = tf + 40;
     play.runners.push({ slot: batterSlot, from: -1, to: 0, out: true });
-    // タッチアップ：アウトが2つ未満なら、3塁・2塁の走者は捕ったあとに次の塁をねらう（際どくなければ）
+    // タッチアップ：アウトが2つ未満なら、塁にいる走者は捕ったあとに次の塁をねらう（際どくなければ）
+    // 外野が捕ったときは、体勢を整えてから投げる（そのぶん走者に余裕ができる）。1塁の走者も、深いフライなら2塁をねらう
     if (outs + 1 < BB.outsPerHalf) {
       const start = tf + 3;
       const arriveT = (from: number) => start + (60 * BB.basePath) / vOf(from);
+      const tThrowFly = (base: number) => tThrow(base) + (best >= 6 ? BB.flyTransfer : 0);
       let lead: (typeof play.runners)[number] | null = null;
-      for (const i of [2, 1]) {
-        if (!bases[i] || (i === 1 && bases[2])) continue;
-        if (arriveT(i) - tThrow(i + 1) >= BB.runnerDare) continue;
+      // 先の塁にいる走者が走らなければ、その塁はあいていないので走れない
+      const going = new Set<number>();
+      for (const i of [2, 1, 0]) {
+        if (!bases[i] || (i < 2 && bases[i + 1] && !going.has(i + 1))) continue;
+        if (arriveT(i) - tThrowFly(i + 1) >= BB.tagDare) continue;
         const r = { slot: runners[i] ?? -1, from: i, to: i + 1, start };
         play.runners.push(r);
+        going.add(i);
         if (!lead) lead = r;
       }
       if (lead) {
         play.throwTo = lead.to;
-        play.throwArrive = Math.round(tThrow(lead.to));
-        if (arriveT(lead.from) - tThrow(lead.to) > 2) {
+        play.throwAt = tf + BB.transfer + (best >= 6 ? BB.flyTransfer : 0);
+        play.throwArrive = Math.round(tThrowFly(lead.to));
+        if (arriveT(lead.from) - tThrowFly(lead.to) > 2) {
           lead.out = true;
           play.note = `${['1塁', '2塁', '3塁', 'ホーム'][lead.to]}でアウト（タッチアップ）`;
         } else play.note = lead.to === 3 ? '犠牲フライ' : 'タッチアップ';
-        play.end = Math.round(Math.max(play.throwArrive, arriveT(lead.from))) + 20;
+        play.end = Math.round(Math.max(play.throwArrive, ...[...going].map((i) => arriveT(i)))) + 20;
       }
     }
     return play;
