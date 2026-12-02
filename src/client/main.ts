@@ -2414,10 +2414,24 @@ function showTitle(): void {
      <div class="row" style="justify-content:center">
        <label class="field">なまえ<input type="text" id="name" maxlength="10" placeholder="プレイヤー" value="${esc(settings.name)}"/></label>
      </div>
+     <div class="sound-hint" id="sound-hint"><span class="sh-ico">🔇</span>タップすると音が出ます</div>
      <button class="btn primary" id="go">${new URLSearchParams(location.search).get('room') ? `はじめる（ルーム ${esc(new URLSearchParams(location.search).get('room') ?? '')} に参加）` : 'はじめる'}</button>
      ${tip}`,
     'overlay title-screen',
     (root) => {
+      // 音：ブラウザのきまりで、画面を一度さわるまで音は出せない。出せるようになったら案内を消す
+      const hint = root.querySelector<HTMLElement>('#sound-hint')!;
+      const checkSound = () => {
+        if (!root.isConnected) return;
+        if (sfx.ctx?.state === 'running') {
+          hint.classList.add('on');
+          hint.innerHTML = '<span class="sh-ico">🔊</span>サウンド オン';
+          setTimeout(() => hint.classList.add('gone'), 1200);
+          return;
+        }
+        setTimeout(checkSound, 250);
+      };
+      checkSound();
       // キャラたちが決めポーズで並ぶ（描くのに少し時間がかかるので、画面を出してから）
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
