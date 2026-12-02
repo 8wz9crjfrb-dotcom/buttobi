@@ -521,6 +521,8 @@ function openBaseball(bbSetup: ConstructorParameters<typeof BaseballScreen>[0], 
         else if (k === 'homer') sfx.homerFanfare();
         else if (k === 'playball') sfx.playBall();
         else if (k === 'walkoff') sfx.walkoff();
+        else if (k === 'bell') sfx.bell();
+        else if (k === 'splash') sfx.splash();
         else if (k === 'cheer') sfx.buff();
         else if (k === 'out') sfx.poof();
         else if (k === 'end') sfx.finish();

@@ -109,6 +109,17 @@ export class Stadium {
   private boardKey = '';
   /** 動かない物はいったんここに入れて、最後に材質ごとに1つにまとめる（描く回数を減らす） */
   private root = new THREE.Group();
+  /** 動く物（雲・飛行船・旗・船・カモメ・時計の針など）。まとめずに毎フレーム動かす */
+  private dyn = new THREE.Group();
+  /** 毎フレーム呼ぶ動き（dt・経過時間） */
+  private movers: ((dt: number, time: number) => void)[] = [];
+  /** 時計台のてっぺん（ハトが飛び立つ所） */
+  private towerTop: THREE.Vector3 | null = null;
+  /** 飛んでいる物（水しぶき・ハト）：速さと残りの時間 */
+  private flyers: { o: THREE.Object3D; v: THREE.Vector3; life: number; flap?: [THREE.Object3D, THREE.Object3D]; ring?: boolean }[] = [];
+  /** 観客のウェーブ（残りの時間と、始まった向き） */
+  private waveT = 0;
+  private waveA = 0;
   /** フェンスの区切りごとの面（看板・距離の数字を貼る） */
   private fenceFace: { from: number; to: number; cx: number; cz: number; nx: number; nz: number; rotY: number }[] = [];
 
@@ -130,8 +141,9 @@ export class Stadium {
     this.buildLights();
     this.buildDugouts();
     this.buildBackstop();
+    this.buildSkyLife();
     this.bake();
-    this.scene.add(this.root);
+    this.scene.add(this.root, this.dyn);
   }
 
   /** 動かない物を材質ごとに1つの形にまとめる */
@@ -201,6 +213,38 @@ export class Stadium {
     const a = (deg * Math.PI) / 180;
     return [Math.sin(a) * r, Math.cos(a) * r];
   }
+  /** 角度 from〜to（度）の、内側 inner(deg)〜外側 outer(deg) の帯（地面に寝かせた形。y = 高さ） */
+  private band(from: number, to: number, inner: (d: number) => number, outer: (d: number) => number, mat: THREE.Material, y: number, uv = 0.05, step = 2): THREE.Mesh {
+    const pos: number[] = [];
+    const uvs: number[] = [];
+    const idx: number[] = [];
+    let n = 0;
+    for (let d = from; ; d += step) {
+      const a = Math.min(d, to);
+      for (const r of [inner(a), outer(a)]) {
+        const [x, z] = this.polar(a, r);
+        pos.push(x, y, z);
+        uvs.push(x * uv, z * uv);
+      }
+      if (n > 0) {
+        const i = (n - 1) * 2;
+        idx.push(i, i + 2, i + 1, i + 1, i + 2, i + 3);
+      }
+      n++;
+      if (a >= to) break;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    mat.side = THREE.DoubleSide;
+    return this.add(new THREE.Mesh(geo, mat));
+  }
+  /** 外野スタンドのいちばん外側（フェンスからの距離） */
+  private standOuter(d: number): number {
+    return this.fenceAt(Math.max(-this.foulDeg, Math.min(this.foulDeg, d))) + 2.5 + (this.kind === 'bay' ? 2 : 3) * 5.5;
+  }
   private canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
     const c = document.createElement('canvas');
     c.width = w;
@@ -263,17 +307,27 @@ export class Stadium {
     const puff = new THREE.SphereGeometry(1, 12, 8);
     this.disposables.push(puff);
     const rnd = mulberry(7);
-    for (let i = 0; i < 14; i++) {
-      const [x, z] = this.polar(-100 + i * 15 + rnd() * 8, 380 + rnd() * 90);
+    // 雲はゆっくり流れる（1回で描けるようにまとめて、全体を回す）
+    const clouds = new THREE.InstancedMesh(puff, cloudMat, 18 * 4);
+    const co = new THREE.Object3D();
+    let ci = 0;
+    for (let i = 0; i < 18; i++) {
+      const [x, z] = this.polar(-180 + i * 20 + rnd() * 8, 380 + rnd() * 90);
       const y = 70 + rnd() * 60;
       for (let k = 0; k < 4; k++) {
-        const m = new THREE.Mesh(puff, cloudMat);
         const s = 14 + rnd() * 16;
-        m.scale.set(s * 1.6, s * 0.55, s);
-        m.position.set(x + (k - 1.5) * s * 1.2, y + rnd() * 6, z + rnd() * 10);
-        this.root.add(m);
+        co.scale.set(s * 1.6, s * 0.55, s);
+        co.position.set(x + (k - 1.5) * s * 1.2, y + rnd() * 6, z + rnd() * 10);
+        co.updateMatrix();
+        clouds.setMatrixAt(ci++, co.matrix);
       }
     }
+    clouds.frustumCulled = false;
+    this.disposables.push(clouds);
+    this.dyn.add(clouds);
+    this.movers.push((dt) => {
+      clouds.rotation.y += dt * 0.006;
+    });
   }
   private buildCity(): void {
     if (this.kind === 'bay') return this.buildHarbor();
@@ -299,6 +353,31 @@ export class Stadium {
     });
     const box = new THREE.BoxGeometry(1, 1, 1);
     this.disposables.push(box);
+    // 屋上の看板
+    const signGeo = new THREE.PlaneGeometry(14, 5);
+    this.disposables.push(signGeo);
+    const signMats = [
+      ['ガチャ屋', '#a03cff', '#ffffff'],
+      ['24時間ジム', '#ff7a1a', '#1a1a1a'],
+      ['ぶっとびドリンク', '#ffd23f', '#d42b2b'],
+      ['デリバリー最速便', '#2fbf71', '#ffffff'],
+      ['ライブバー 3B', '#141018', '#ff4fa3'],
+    ].map(([text, bg, fg]) => {
+      const [sc, sg] = this.canvas(256, 96);
+      sg.fillStyle = bg;
+      sg.fillRect(0, 0, 256, 96);
+      sg.strokeStyle = fg;
+      sg.lineWidth = 6;
+      sg.strokeRect(5, 5, 246, 86);
+      sg.fillStyle = fg;
+      sg.font = 'bold 44px sans-serif';
+      sg.textAlign = 'center';
+      sg.textBaseline = 'middle';
+      sg.fillText(text, 128, 50, 230);
+      const m = this.night ? new THREE.MeshBasicMaterial({ map: this.tex(sc), side: THREE.DoubleSide }) : new THREE.MeshLambertMaterial({ map: this.tex(sc), side: THREE.DoubleSide });
+      this.disposables.push(m);
+      return m;
+    });
     const rnd = mulberry(31);
     for (let i = 0; i < 70; i++) {
       const deg = -130 + i * 3.8 + rnd() * 2;
@@ -310,6 +389,17 @@ export class Stadium {
       m.position.set(x, h / 2 - 2, z);
       m.rotation.y = rnd() * Math.PI;
       this.root.add(m);
+      // ところどころ屋上に看板（球場のほうを向く。夜は光る）
+      if (i % 4 === 1) {
+        const sign = new THREE.Mesh(signGeo, signMats[(i >> 2) % signMats.length]);
+        sign.position.set(x, h - 2 + 3.4, z);
+        sign.lookAt(0, h - 2 + 3.4, 40);
+        this.root.add(sign);
+        const leg = new THREE.Mesh(box, mats[0]);
+        leg.scale.set(w * 0.6, 0.6, 0.6);
+        leg.position.set(x, h - 2 + 0.3, z);
+        this.root.add(leg);
+      }
     }
   }
 
@@ -373,19 +463,25 @@ export class Stadium {
     const t = this.tex(c);
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(14, 14);
     const seaMat = new THREE.MeshLambertMaterial({ map: t });
     this.disposables.push(seaMat);
-    // 芝の地面と重ならないよう少し上に
-    const sea = this.flat(new THREE.RingGeometry(150, 560, 96, 1, a0, 3.0), seaMat, 0.12);
+    // 海面のきらめき：模様をゆっくり流す
+    this.movers.push((dt) => {
+      t.offset.x += dt * 0.01;
+      t.offset.y += dt * 0.004;
+    });
+    // 海：外野スタンドのすぐ後ろ（遊歩道の先）から。大きなホームランは海に落ちる
+    const shore = (d: number) => this.standOuter(d) + 4.5;
+    const sea = this.band(-86, 86, shore, () => 560, seaMat, 0.12, 0.035, 2);
     sea.renderOrder = 1;
+    // 遊歩道（スタンドと海の間）と、外野の外の広場の両はし
+    this.band(-86, 86, (d) => this.standOuter(d) - 0.5, shore, this.mat(0xb89a74), 0.1, 0.05, 2);
     // 岸の石垣
-    for (let deg = -84; deg < 84; deg += 4) {
-      const [x, z] = this.polar(deg + 2, 150);
-      const [xa, za] = this.polar(deg, 150);
-      const [xb, zb] = this.polar(deg + 4, 150);
+    for (let deg = -86; deg < 86; deg += 3) {
+      const [xa, za] = this.polar(deg, shore(deg));
+      const [xb, zb] = this.polar(deg + 3, shore(deg + 3));
       const w = this.add(new THREE.Mesh(new THREE.BoxGeometry(Math.hypot(xb - xa, zb - za) + 0.2, 1.4, 1.2), this.mat(0x8a8478)));
-      w.position.set(x, 0.3, z);
+      w.position.set((xa + xb) / 2, 0.3, (za + zb) / 2);
       w.rotation.y = -Math.atan2(zb - za, xb - xa);
     }
     // 夕日が海に映る光の道
@@ -450,14 +546,73 @@ export class Stadium {
     const lamp = this.add(new THREE.Mesh(new THREE.SphereGeometry(2.2, 12, 8), new THREE.MeshBasicMaterial({ color: 0xfff2b0, fog: false })));
     this.disposables.push(lamp.material as THREE.Material);
     lamp.position.set(lx, 32.5, lz);
+    // 灯台の光：ゆっくり回る光の帯
+    const [bc, bg] = this.canvas(16, 128);
+    const bgr = bg.createLinearGradient(0, 0, 0, 128);
+    bgr.addColorStop(0, 'rgba(255,240,190,0)');
+    bgr.addColorStop(1, 'rgba(255,240,190,0.3)');
+    bg.fillStyle = bgr;
+    bg.fillRect(0, 0, 16, 128);
+    const beamMat = new THREE.MeshBasicMaterial({ map: this.tex(bc), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
+    const beamGeo = new THREE.ConeGeometry(6, 90, 16, 1, true);
+    beamGeo.translate(0, -45, 0);
+    beamGeo.rotateZ(Math.PI / 2);
+    this.disposables.push(beamMat, beamGeo);
+    const beam = new THREE.Mesh(beamGeo, beamMat);
+    const beamPivot = new THREE.Group();
+    beamPivot.position.set(lx, 32.5, lz);
+    beamPivot.add(beam);
+    this.dyn.add(beamPivot);
+    this.movers.push((dt) => {
+      beamPivot.rotation.y += dt * 0.6;
+    });
+    // カモメ（海の上をゆっくり回る）
+    const wingGeo = new THREE.BoxGeometry(1.4, 0.08, 0.45);
+    wingGeo.translate(0.7, 0, 0);
+    const gullMat = new THREE.MeshLambertMaterial({ color: 0xf4f4f4 });
+    this.disposables.push(wingGeo, gullMat);
+    for (let k = 0; k < 9; k++) {
+      const gull = new THREE.Group();
+      const l = new THREE.Mesh(wingGeo, gullMat);
+      const r2 = new THREE.Mesh(wingGeo, gullMat);
+      r2.rotation.y = Math.PI;
+      gull.add(l, r2);
+      this.dyn.add(gull);
+      const [cx, cz] = this.polar(-50 + k * 12, 160 + (k % 3) * 25);
+      const rad = 14 + (k % 4) * 6;
+      const hgt = 22 + (k % 5) * 4;
+      this.movers.push((_, t) => {
+        const a = t * (0.25 + (k % 3) * 0.05) + k;
+        gull.position.set(cx + Math.cos(a) * rad, hgt + Math.sin(t * 0.7 + k) * 2, cz + Math.sin(a) * rad);
+        gull.rotation.y = -a;
+        const f = Math.sin(t * 7 + k) * 0.5;
+        l.rotation.z = f;
+        r2.rotation.z = -f;
+      });
+    }
     // 船
     const hull = this.mat(0x2a3a5a);
-    for (const [deg, r, w] of [[-8, 330, 26], [22, 380, 34], [-30, 300, 18], [8, 450, 40]] as const) {
+    // 船はゆっくり行き来して、波で少しゆれる
+    [[-8, 330, 26], [22, 380, 34], [-30, 300, 18], [8, 450, 40]].forEach(([deg, r, w], k) => {
       const [sx, sz] = this.polar(deg, r);
       const ry = ((deg + 80) * Math.PI) / 180;
-      put(hull, sx, 1.2, sz, w, 3, w * 0.22, ry);
-      put(white, sx, 4.2, sz, w * 0.3, 3, w * 0.18, ry);
-    }
+      const ship = new THREE.Group();
+      const h = new THREE.Mesh(box, hull);
+      h.scale.set(w, 3, w * 0.22);
+      h.position.y = 1.2;
+      const c = new THREE.Mesh(box, white);
+      c.scale.set(w * 0.3, 3, w * 0.18);
+      c.position.y = 4.2;
+      ship.add(h, c);
+      ship.rotation.y = ry;
+      this.dyn.add(ship);
+      const dir = new THREE.Vector3(Math.cos(ry), 0, -Math.sin(ry));
+      this.movers.push((_, t) => {
+        const u = Math.sin(t * 0.015 + k * 1.7) * 70;
+        ship.position.set(sx + dir.x * u, Math.sin(t * 1.1 + k) * 0.25, sz + dir.z * u);
+        ship.rotation.z = Math.sin(t * 0.9 + k) * 0.02;
+      });
+    });
     // 大きな橋（遠く、左右にのびる）
     const steel = this.mat(0x6a5a78);
     const bz = 500;
@@ -610,8 +765,6 @@ export class Stadium {
       cg.fill();
       cg.restore();
     };
-    hand(305, 50, 14);
-    hand(60, 82, 9);
     cg.fillStyle = '#c9a23a';
     cg.beginPath();
     cg.arc(128, 128, 9, 0, Math.PI * 2);
@@ -623,12 +776,39 @@ export class Stadium {
     room.position.set(tx, 38, tz);
     const band2 = this.add(new THREE.Mesh(new THREE.BoxGeometry(15, 1.2, 15), this.mat(0x4f8f7a)));
     band2.position.set(tx, 45.6, tz);
+    // 針は今の時刻を指して動く（4つの面それぞれ）
+    const handMat = new THREE.MeshBasicMaterial({ color: 0x1e1e24 });
+    const hourGeo = new THREE.BoxGeometry(0.55, 2.6, 0.08);
+    hourGeo.translate(0, 1.0, 0);
+    const minGeo = new THREE.BoxGeometry(0.32, 4.4, 0.08);
+    minGeo.translate(0, 1.8, 0);
+    this.disposables.push(handMat, hourGeo, minGeo);
+    const hands: { h: THREE.Mesh; m: THREE.Mesh }[] = [];
     for (let k = 0; k < 4; k++) {
       const a = (k * Math.PI) / 2;
       const face = this.add(new THREE.Mesh(new THREE.CircleGeometry(6.2, 40), fm));
       face.position.set(tx + Math.sin(a) * 7.05, 38, tz + Math.cos(a) * 7.05);
       face.rotation.y = a;
+      const holder = new THREE.Group();
+      holder.position.set(tx + Math.sin(a) * 7.12, 38, tz + Math.cos(a) * 7.12);
+      holder.rotation.y = a;
+      const h = new THREE.Mesh(hourGeo, handMat);
+      const m = new THREE.Mesh(minGeo, handMat);
+      m.position.z = 0.06;
+      holder.add(h, m);
+      this.dyn.add(holder);
+      hands.push({ h, m });
     }
+    this.movers.push(() => {
+      const now = new Date();
+      const min = now.getMinutes() + now.getSeconds() / 60;
+      const hr = (now.getHours() % 12) + min / 60;
+      for (const x of hands) {
+        x.m.rotation.z = -(min / 60) * Math.PI * 2;
+        x.h.rotation.z = -(hr / 12) * Math.PI * 2;
+      }
+    });
+    this.towerTop = new THREE.Vector3(tx, 50, tz);
     // 外野スタンドの後ろの木
     const leaf = this.mat(0x3f7a3a);
     const trunk = this.mat(0x6a4a30);
@@ -643,27 +823,354 @@ export class Stadium {
     }
   }
 
+  /** 空の動く物：飛行船・屋根の旗。ナイターは月とサーチライト */
+  private buildSkyLife(): void {
+    // 飛行船（「トバセ！」の文字。夜と夕方は文字が光る）
+    const ship = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 14), this.mat(0xf2f2f2));
+    body.scale.set(5.5, 5.5, 20);
+    const finGeo = new THREE.BoxGeometry(0.4, 5, 4);
+    const fin1 = new THREE.Mesh(finGeo, this.mat(0xd8342c));
+    fin1.position.set(0, 3, -17);
+    const fin2 = new THREE.Mesh(finGeo, this.mat(0xd8342c));
+    fin2.position.set(0, -3, -17);
+    const fin3 = new THREE.Mesh(finGeo, this.mat(0xd8342c));
+    fin3.rotation.z = Math.PI / 2;
+    fin3.position.set(0, 0, -17);
+    const gondola = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.6, 6), this.mat(0x333a48));
+    gondola.position.y = -6;
+    const [lc, lg] = this.canvas(512, 128);
+    lg.fillStyle = '#d8342c';
+    lg.fillRect(0, 0, 512, 128);
+    lg.fillStyle = '#ffffff';
+    lg.font = '900 92px sans-serif';
+    lg.textAlign = 'center';
+    lg.textBaseline = 'middle';
+    lg.fillText('トバセ！', 256, 68);
+    const logoMat = this.lit ? new THREE.MeshBasicMaterial({ map: this.tex(lc) }) : new THREE.MeshLambertMaterial({ map: this.tex(lc) });
+    this.disposables.push(body.geometry, finGeo, gondola.geometry, logoMat);
+    for (const side of [-1, 1]) {
+      const logo = new THREE.Mesh(new THREE.PlaneGeometry(22, 5.5), logoMat);
+      this.disposables.push(logo.geometry);
+      logo.position.set(side * 5.45, 0, 0);
+      logo.rotation.y = side * (Math.PI / 2);
+      ship.add(logo);
+    }
+    ship.add(body, fin1, fin2, fin3, gondola);
+    this.dyn.add(ship);
+    this.movers.push((_, t) => {
+      const a = t * 0.035 + 1;
+      ship.position.set(Math.sin(a) * 290, 112 + Math.sin(t * 0.3) * 3, 60 + Math.cos(a) * 290);
+      ship.rotation.y = a + Math.PI / 2;
+    });
+    // 屋根の上の旗（風でなびく）
+    const flagGeo = new THREE.PlaneGeometry(2.6, 1.6);
+    flagGeo.translate(1.3, 0, 0);
+    const poleGeo = new THREE.CylinderGeometry(0.08, 0.08, 6.5, 5);
+    const flagCols = [0xd8342c, 0x22418f, 0xffd23f, 0xffffff];
+    const flagMat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+    this.disposables.push(flagGeo, poleGeo, flagMat);
+    const spots: [number, number][] = [];
+    for (let deg = 56; deg < 304; deg += 18) {
+      const r = (deg > 128 && deg < 232 ? 24 : 31) + 21;
+      const [x, z] = this.polar(deg, r);
+      const pole = this.add(new THREE.Mesh(poleGeo, this.mat(0xdddddd)));
+      pole.position.set(x, 22.4, z);
+      spots.push([x, z]);
+    }
+    // 旗は1回で描く（色は1本ずつ）
+    const flags = new THREE.InstancedMesh(flagGeo, flagMat, spots.length);
+    const fcol = new THREE.Color();
+    spots.forEach((_, i) => flags.setColorAt(i, fcol.setHex(flagCols[i % flagCols.length])));
+    flags.frustumCulled = false;
+    this.disposables.push(flags);
+    this.dyn.add(flags);
+    const fo = new THREE.Object3D();
+    this.movers.push((_, t) => {
+      spots.forEach(([x, z], i) => {
+        fo.position.set(x, 24.8, z);
+        fo.rotation.set(0, -0.9 + Math.sin(t * 2.2 + i) * 0.35, 0);
+        fo.scale.set(1, 1 + Math.sin(t * 5 + i * 1.3) * 0.08, 1);
+        fo.updateMatrix();
+        flags.setMatrixAt(i, fo.matrix);
+      });
+      flags.instanceMatrix.needsUpdate = true;
+    });
+    if (this.kind === 'night') {
+      // 月
+      const [mc, mg] = this.canvas(128, 128);
+      const mr = mg.createRadialGradient(64, 64, 20, 64, 64, 64);
+      mr.addColorStop(0, 'rgba(255,250,225,1)');
+      mr.addColorStop(0.42, 'rgba(255,246,210,1)');
+      mr.addColorStop(0.5, 'rgba(255,240,200,0.35)');
+      mr.addColorStop(1, 'rgba(255,240,200,0)');
+      mg.fillStyle = mr;
+      mg.fillRect(0, 0, 128, 128);
+      mg.fillStyle = 'rgba(200,190,160,0.5)';
+      for (const [x, y, rr] of [[54, 52, 7], [74, 70, 5], [60, 78, 4]]) {
+        mg.beginPath();
+        mg.arc(x, y, rr, 0, Math.PI * 2);
+        mg.fill();
+      }
+      const moonMat = new THREE.SpriteMaterial({ map: this.tex(mc), fog: false, depthWrite: false, transparent: true });
+      this.disposables.push(moonMat);
+      const moon = new THREE.Sprite(moonMat);
+      const [x, z] = this.polar(28, 480);
+      moon.position.set(x, 170, z);
+      moon.scale.set(70, 70, 1);
+      this.root.add(moon);
+      // サーチライト：街から夜空へ、ゆっくり左右にふれる光の柱
+      const [sc, sg] = this.canvas(16, 128);
+      const sgr = sg.createLinearGradient(0, 0, 0, 128);
+      sgr.addColorStop(0, 'rgba(200,220,255,0)');
+      sgr.addColorStop(1, 'rgba(200,220,255,0.35)');
+      sg.fillStyle = sgr;
+      sg.fillRect(0, 0, 16, 128);
+      const lightMat = new THREE.MeshBasicMaterial({ map: this.tex(sc), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
+      const lightGeo = new THREE.ConeGeometry(12, 260, 12, 1, true);
+      lightGeo.translate(0, -130, 0);
+      lightGeo.rotateX(Math.PI);
+      this.disposables.push(lightMat, lightGeo);
+      [-62, -20, 30, 70].forEach((deg, k) => {
+        const piv = new THREE.Group();
+        const [px, pz] = this.polar(deg, 270);
+        piv.position.set(px, 0, pz);
+        piv.add(new THREE.Mesh(lightGeo, lightMat));
+        this.dyn.add(piv);
+        this.movers.push((_, t) => {
+          piv.rotation.z = Math.sin(t * 0.35 + k * 1.9) * 0.45;
+          piv.rotation.x = Math.cos(t * 0.27 + k) * 0.25 - 0.15;
+        });
+      });
+    }
+  }
+
+  /** 観客のウェーブ（点が入ったとき・最終回など）。スタンドを一周する */
+  wave(): void {
+    this.waveT = 5;
+    this.waveA = Math.PI * 0.6;
+  }
+
+  /** ハーバー：大きなホームランが海に落ちた所に水しぶき */
+  splash(x: number, z: number): void {
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, side: THREE.DoubleSide });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(1.2, 2.6, 24), ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, 0.3, z);
+    this.dyn.add(ring);
+    this.flyers.push({ o: ring, v: new THREE.Vector3(), life: 1.6, ring: true });
+    const drop = new THREE.SphereGeometry(0.7, 6, 4);
+    const dropMat = new THREE.MeshBasicMaterial({ color: 0xe8f6ff, transparent: true });
+    for (let i = 0; i < 30; i++) {
+      const m = new THREE.Mesh(drop, dropMat);
+      m.position.set(x, 0.5, z);
+      const a = (i / 30) * Math.PI * 2;
+      const sp = 3 + (i % 5);
+      this.dyn.add(m);
+      this.flyers.push({ o: m, v: new THREE.Vector3(Math.cos(a) * sp * 1.3, 12 + (i % 7) * 2, Math.sin(a) * sp * 1.3), life: 1.6 });
+    }
+    // 片付け用（あとでまとめて消す）
+    this.disposables.push(ring.geometry, ringMat, drop, dropMat);
+  }
+
+  /** クロックタワー：鐘が鳴って、時計台からハトが飛び立つ */
+  bell(): void {
+    if (!this.towerTop) return;
+    const wingGeo = new THREE.BoxGeometry(2.2, 0.12, 0.9);
+    wingGeo.translate(1.1, 0, 0);
+    const bodyGeo = new THREE.SphereGeometry(0.8, 6, 4);
+    const mat = new THREE.MeshLambertMaterial({ color: 0xf0f0f4 });
+    this.disposables.push(wingGeo, bodyGeo, mat);
+    for (let i = 0; i < 14; i++) {
+      const g = new THREE.Group();
+      const b = new THREE.Mesh(bodyGeo, mat);
+      const l = new THREE.Mesh(wingGeo, mat);
+      const r = new THREE.Mesh(wingGeo, mat);
+      r.rotation.y = Math.PI;
+      g.add(b, l, r);
+      g.position.copy(this.towerTop).add(new THREE.Vector3((i % 3) - 1, (i % 2) * 2, ((i * 7) % 5) - 2));
+      const a = (i / 14) * Math.PI * 2;
+      const v = new THREE.Vector3(Math.cos(a) * 7, 3 + (i % 4) * 0.8, Math.sin(a) * 7);
+      g.rotation.y = -Math.atan2(v.z, v.x) + Math.PI / 2;
+      this.dyn.add(g);
+      this.flyers.push({ o: g, v, life: 6, flap: [l, r] });
+    }
+  }
+
   // ---------------------------------------------------------------- 芝・内野
   private buildGround(): void {
-    // 芝のチェック模様（刈り模様）
-    const [c, g] = this.canvas(64, 64);
-    g.fillStyle = '#4caf50';
-    g.fillRect(0, 0, 64, 64);
-    g.fillStyle = '#43a047';
-    g.fillRect(0, 0, 32, 32);
-    g.fillRect(32, 32, 32, 32);
-    const t = this.tex(c);
-    t.wrapS = THREE.RepeatWrapping;
-    t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(36, 36);
-    t.rotation = Math.PI / 4;
-    t.magFilter = THREE.NearestFilter;
-    const grassMat = new THREE.MeshLambertMaterial({ map: t });
+    // 芝の刈り模様：トバセ・スタジアムは市松、ハーバーはしま、クロックタワーはホームを中心にした輪
+    let grassMat: THREE.MeshLambertMaterial;
+    if (this.kind === 'wall') {
+      const [c, g] = this.canvas(1024, 1024);
+      for (let r = 150; r > 0; r -= 4) {
+        g.fillStyle = Math.round(r / 4) % 2 ? '#4caf50' : '#43a047';
+        g.beginPath();
+        g.arc(512, 512, (r / 150) * 512, 0, Math.PI * 2);
+        g.fill();
+      }
+      const t = this.tex(c);
+      grassMat = new THREE.MeshLambertMaterial({ map: t });
+    } else {
+      const [c, g] = this.canvas(64, 64);
+      g.fillStyle = '#4caf50';
+      g.fillRect(0, 0, 64, 64);
+      g.fillStyle = '#43a047';
+      if (this.kind === 'bay') g.fillRect(0, 0, 32, 64);
+      else {
+        g.fillRect(0, 0, 32, 32);
+        g.fillRect(32, 32, 32, 32);
+      }
+      const t = this.tex(c);
+      t.wrapS = THREE.RepeatWrapping;
+      t.wrapT = THREE.RepeatWrapping;
+      t.repeat.set(36, 36);
+      t.rotation = this.kind === 'bay' ? 0 : Math.PI / 4;
+      t.magFilter = THREE.NearestFilter;
+      grassMat = new THREE.MeshLambertMaterial({ map: t });
+    }
     this.disposables.push(grassMat);
-    this.flat(new THREE.CircleGeometry(150, 96), grassMat, 0);
-    // 外側の地面（スタンドの下・街まで）
-    this.flat(new THREE.RingGeometry(149, 560, 96), GRASS, -0.02);
+    const field = this.flat(new THREE.CircleGeometry(150, 96), grassMat, 0);
+    // 輪の模様は、絵の中心をホームに合わせる（CircleGeometry の uv は円の外接正方形）
+    void field;
+    // 外側の地面（スタンドの下・街まで）：公園の芝
+    this.flat(new THREE.RingGeometry(149, 560, 96), 0x4f8f45, -0.02);
+    // フェンスの手前の土の帯（ウォーニングトラック）
+    this.band(-this.foulDeg, this.foulDeg, (d) => this.fenceAt(d) - 4.2, (d) => this.fenceAt(d) - 0.2, this.mat(DIRT_DARK), 0.014, 0.05, 3);
+    // スタンドの外の広場（敷石）
+    const [pc, pg] = this.canvas(64, 64);
+    pg.fillStyle = this.kind === 'wall' ? '#b9a68e' : '#c9c4b8';
+    pg.fillRect(0, 0, 64, 64);
+    pg.strokeStyle = this.kind === 'wall' ? '#a08c74' : '#b3ad9f';
+    pg.lineWidth = 2;
+    for (let k = 0; k <= 64; k += 16) {
+      pg.beginPath();
+      pg.moveTo(k, 0);
+      pg.lineTo(k, 64);
+      pg.moveTo(0, k);
+      pg.lineTo(64, k);
+      pg.stroke();
+    }
+    const pt = this.tex(pc);
+    pt.wrapS = THREE.RepeatWrapping;
+    pt.wrapT = THREE.RepeatWrapping;
+    const plaza = new THREE.MeshLambertMaterial({ map: pt });
+    this.disposables.push(plaza);
+    // 内野スタンドの外（ホームの後ろ側）：球場のまわりは広場、その外は道路まで芝生の公園
+    const inR = (d: number) => (d > 128 && d < 232 ? 45 : 52);
+    this.band(52, 308, inR, (d) => inR(d) + 16, plaza, 0.03, 0.12, 4);
+    const park = this.mat(0x4f8f45);
+    this.band(52, 308, (d) => inR(d) + 16, () => 140, park, 0.025, 0.05, 4);
+    // 外野スタンドの外（ハーバーは海沿いの遊歩道と海）
     if (this.kind === 'bay') this.buildSea();
+    else {
+      this.band(-52, 52, (d) => this.standOuter(d) - 0.5, (d) => this.standOuter(d) + 9, plaza, 0.03, 0.12, 4);
+      this.band(-52, 52, (d) => this.standOuter(d) + 9, () => 140, park, 0.025, 0.05, 4);
+    }
+    // 球場のまわりの道路（センターライン入り）
+    const [rc, rg] = this.canvas(16, 64);
+    rg.fillStyle = '#4a4e57';
+    rg.fillRect(0, 0, 16, 64);
+    rg.fillStyle = '#e8e2c8';
+    rg.fillRect(7, 0, 2, 30);
+    const rt = this.tex(rc);
+    rt.wrapS = THREE.RepeatWrapping;
+    rt.wrapT = THREE.RepeatWrapping;
+    const roadMat = new THREE.MeshLambertMaterial({ map: rt });
+    this.disposables.push(roadMat);
+    {
+      // 道路の uv：幅方向を u、まわる方向を v にする
+      const pos: number[] = [];
+      const uvs: number[] = [];
+      const idx: number[] = [];
+      let n = 0;
+      for (let d = 0; d <= 360; d += 3) {
+        for (const [r, u] of [[140, 0], [152, 1]] as const) {
+          const [x, z] = this.polar(d, r);
+          pos.push(x, 0.01, z);
+          uvs.push(u, (d / 360) * 120);
+        }
+        if (n > 0) {
+          const i = (n - 1) * 2;
+          idx.push(i, i + 2, i + 1, i + 1, i + 2, i + 3);
+        }
+        n++;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      roadMat.side = THREE.DoubleSide;
+      this.add(new THREE.Mesh(geo, roadMat));
+    }
+    // 駐車場（ホームの後ろ側）と車
+    const [lc, lg] = this.canvas(64, 64);
+    lg.fillStyle = '#585c64';
+    lg.fillRect(0, 0, 64, 64);
+    lg.fillStyle = '#e8e8e8';
+    for (let x = 0; x < 64; x += 8) lg.fillRect(x, 0, 1, 22);
+    for (let x = 0; x < 64; x += 8) lg.fillRect(x, 42, 1, 22);
+    const lt = this.tex(lc);
+    lt.wrapS = THREE.RepeatWrapping;
+    lt.wrapT = THREE.RepeatWrapping;
+    const lotMat = new THREE.MeshLambertMaterial({ map: lt });
+    this.disposables.push(lotMat);
+    this.band(150, 210, () => 156, () => 196, lotMat, 0.012, 0.06, 4);
+    const carGeo = new THREE.BoxGeometry(1.8, 1.3, 4);
+    const carMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    this.disposables.push(carGeo, carMat);
+    const rc2 = mulberry(91);
+    const cars: [number, number, number][] = [];
+    for (let i = 0; i < 70; i++) {
+      const d = 152 + rc2() * 56;
+      const r = 159 + Math.floor(rc2() * 3) * 13 + (rc2() < 0.5 ? 0 : 5);
+      cars.push([d, r, i]);
+    }
+    const carIm = new THREE.InstancedMesh(carGeo, carMat, cars.length);
+    const carCols = [0xd8342c, 0xf2f2f2, 0x22418f, 0x333a48, 0xffd23f, 0x9aa4b4, 0x2fa86a];
+    const o = new THREE.Object3D();
+    const col = new THREE.Color();
+    cars.forEach(([d, r, i], k) => {
+      const [x, z] = this.polar(d, r);
+      o.position.set(x, 0.65, z);
+      o.rotation.set(0, (d * Math.PI) / 180, 0);
+      o.updateMatrix();
+      carIm.setMatrixAt(k, o.matrix);
+      carIm.setColorAt(k, col.setHex(carCols[i % carCols.length]));
+    });
+    this.dyn.add(carIm);
+    this.disposables.push(carIm);
+    // 道路の外側の並木（ハーバーの海の側にはない）
+    const trunkGeo = new THREE.CylinderGeometry(0.4, 0.55, 4, 6);
+    const leafGeo = new THREE.SphereGeometry(3, 8, 6);
+    const trunkMat = new THREE.MeshLambertMaterial({ color: 0x6a4a30 });
+    const leafMat = new THREE.MeshLambertMaterial({ color: this.kind === 'bay' ? 0x4f7f3c : 0x3f7a3a });
+    this.disposables.push(trunkGeo, leafGeo, trunkMat, leafMat);
+    const spots: [number, number, number][] = [];
+    const rt2 = mulberry(19);
+    for (let d = 0; d < 360; d += 5) {
+      const dd = ((d + 180) % 360) - 180;
+      if (this.kind === 'bay' && Math.abs(dd) < 90) continue;
+      if (dd > 148 || dd < -148) continue;
+      spots.push([d + rt2() * 2, 156 + rt2() * 1.5, 0.8 + rt2() * 0.5]);
+    }
+    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, spots.length);
+    const leaves = new THREE.InstancedMesh(leafGeo, leafMat, spots.length);
+    spots.forEach(([d, r, sc], k) => {
+      const [x, z] = this.polar(d, r);
+      o.rotation.set(0, 0, 0);
+      o.scale.setScalar(sc);
+      o.position.set(x, 2 * sc, z);
+      o.updateMatrix();
+      trunks.setMatrixAt(k, o.matrix);
+      o.position.set(x, 5.5 * sc, z);
+      o.updateMatrix();
+      leaves.setMatrixAt(k, o.matrix);
+    });
+    o.scale.setScalar(1);
+    this.dyn.add(trunks, leaves);
+    this.disposables.push(trunks, leaves);
   }
   private buildInfield(): void {
     // 内野の土：ホームから両方のファウルラインに沿って、マウンドを中心にした弧まで
@@ -878,6 +1385,37 @@ export class Stadium {
     // 内野スタンド（ファウルグラウンドの外側）とバックネット裏
     for (const side of [-1, 1]) this.tiers(side < 0 ? -128 : 52, side < 0 ? -52 : 128, () => 31, 4, 1.5, inf);
     this.tiers(128, 232, () => 24, 4, 1.5, back);
+    // クロックタワー：内野スタンドの外側をレンガのアーチの壁にする
+    if (this.kind === 'wall') {
+      const [ac, ag] = this.canvas(128, 128);
+      const bt = (this.brickMat().map as THREE.CanvasTexture).image as HTMLCanvasElement;
+      for (let y = 0; y < 128; y += 64) for (let x = 0; x < 128; x += 128) ag.drawImage(bt, x, y, 128, 64);
+      ag.fillStyle = '#2a1e1a';
+      for (const cx of [32, 96]) {
+        ag.beginPath();
+        ag.moveTo(cx - 18, 128);
+        ag.lineTo(cx - 18, 60);
+        ag.arc(cx, 60, 18, Math.PI, 0);
+        ag.lineTo(cx + 18, 128);
+        ag.fill();
+        ag.strokeStyle = '#e8dcc4';
+        ag.lineWidth = 4;
+        ag.beginPath();
+        ag.arc(cx, 60, 20, Math.PI, 0);
+        ag.stroke();
+      }
+      const at = this.tex(ac);
+      const archMat = new THREE.MeshLambertMaterial({ map: at });
+      this.disposables.push(archMat);
+      for (let deg = 52; deg < 308; deg += 6) {
+        const r = deg > 128 && deg < 232 ? 46.2 : 53.2;
+        const [xa, za] = this.polar(deg, r);
+        const [xb, zb] = this.polar(deg + 6, r);
+        const w = this.add(new THREE.Mesh(new THREE.BoxGeometry(Math.hypot(xb - xa, zb - za) + 0.1, 11, 0.6), archMat));
+        w.position.set((xa + xb) / 2, 5.5, (za + zb) / 2);
+        w.rotation.y = -Math.atan2(zb - za, xb - xa);
+      }
+    }
     // 屋根（内野スタンドの上）と柱
     const roof = this.mat(this.kind === 'wall' ? 0x2f5a44 : this.kind === 'bay' ? 0xf4efe6 : 0xe8ecf2);
     const pillar = this.mat(this.kind === 'wall' ? 0x3a4a40 : 0x6f7a8c);
@@ -925,9 +1463,16 @@ export class Stadium {
     if (!this.crowdBody || !this.crowdHead) return;
     const o = this.tmp;
     const cheer = this.cheerT > 0 ? Math.min(1, this.cheerT) * this.cheerPow : 0;
+    // ウェーブ：スタンドをぐるっと回る波（向きは角度で決める）
+    const front = this.waveT > 0 ? this.waveA + (5 - this.waveT) * 1.6 : -99;
     this.seats.forEach((s, i) => {
       // 盛り上がると立ち上がって跳ねる
-      const jump = cheer > 0 ? Math.abs(Math.sin(time * 9 + s.phase)) * 0.7 * cheer + 0.25 * cheer : 0;
+      let jump = cheer > 0 ? Math.abs(Math.sin(time * 9 + s.phase)) * 0.7 * cheer + 0.25 * cheer : 0;
+      if (front > -50) {
+        let d = Math.atan2(s.x, s.z) - front;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        if (Math.abs(d) < 0.3) jump = Math.max(jump, (1 - Math.abs(d) / 0.3) * 1.1);
+      }
       o.position.set(s.x, s.y + 0.55 * s.scale + jump, s.z);
       o.rotation.set(0, s.turn, 0);
       o.scale.setScalar(s.scale);
@@ -963,6 +1508,36 @@ export class Stadium {
     const screen = this.add(new THREE.Mesh(new THREE.PlaneGeometry(37, 15.2), m));
     screen.position.set(0, 26, z - 1.05);
     screen.rotation.y = Math.PI;
+    // 裏側：骨組みと球場名の看板（空から見たときに黒い板にならないように）
+    const steel = this.mat(0x4a5366);
+    for (const x of [-14, 14]) {
+      const brace = this.add(new THREE.Mesh(new THREE.BoxGeometry(0.8, 21, 0.8), steel));
+      brace.position.set(x * 0.5, 9.5, z + 3);
+      brace.rotation.z = x > 0 ? 0.62 : -0.62;
+    }
+    const beam = this.add(new THREE.Mesh(new THREE.BoxGeometry(40, 0.9, 0.9), steel));
+    beam.position.set(0, 17.8, z + 1.4);
+    const [bc, bg] = this.canvas(1024, 420);
+    const grd = bg.createLinearGradient(0, 0, 0, 420);
+    grd.addColorStop(0, '#1f3a6e');
+    grd.addColorStop(1, '#14264a');
+    bg.fillStyle = grd;
+    bg.fillRect(0, 0, 1024, 420);
+    bg.strokeStyle = '#ffd23f';
+    bg.lineWidth = 12;
+    bg.strokeRect(18, 18, 988, 384);
+    bg.fillStyle = '#ffd23f';
+    bg.font = '900 150px sans-serif';
+    bg.textAlign = 'center';
+    bg.textBaseline = 'middle';
+    bg.fillText('トバセ！', 512, 170, 940);
+    bg.fillStyle = '#ffffff';
+    bg.font = 'bold 54px sans-serif';
+    bg.fillText(STADIUM_EN[this.kind], 512, 320, 940);
+    const bm = new THREE.MeshLambertMaterial({ map: this.tex(bc), emissive: this.lit ? 0xffffff : 0x000000, emissiveMap: this.lit ? this.tex(bc) : null, emissiveIntensity: 0.6 });
+    this.disposables.push(bm);
+    const back = this.add(new THREE.Mesh(new THREE.PlaneGeometry(38, 15.6), bm));
+    back.position.set(0, 26, z + 1.05);
   }
   private boardImgs = new Map<string, HTMLImageElement>();
   /** ビジョンに描く画像（読みこみ中なら null。読みこめたら done を呼ぶ） */
@@ -1346,10 +1921,34 @@ export class Stadium {
 
   // ---------------------------------------------------------------- 毎フレーム
   update(dt: number, time: number): void {
-    if (this.cheerT > 0) {
-      this.cheerT -= dt;
+    for (const m of this.movers) m(dt, time);
+    // 水しぶき・ハト
+    for (let i = this.flyers.length - 1; i >= 0; i--) {
+      const f = this.flyers[i];
+      f.life -= dt;
+      if (f.ring) {
+        f.o.scale.multiplyScalar(1 + dt * 2.2);
+        ((f.o as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = Math.max(0, f.life / 1.6) * 0.9;
+      } else if (f.flap) {
+        f.o.position.addScaledVector(f.v, dt);
+        const k = Math.sin(time * 14 + i) * 0.7;
+        f.flap[0].rotation.z = k;
+        f.flap[1].rotation.z = -k;
+      } else {
+        f.v.y -= 22 * dt;
+        f.o.position.addScaledVector(f.v, dt);
+      }
+      if (f.life <= 0) {
+        this.dyn.remove(f.o);
+        this.flyers.splice(i, 1);
+      }
+    }
+    const waving = this.waveT > 0;
+    if (waving) this.waveT -= dt;
+    if (this.cheerT > 0 || waving) {
+      if (this.cheerT > 0) this.cheerT -= dt;
       this.placeCrowd(time);
-      if (this.cheerT <= 0) {
+      if (this.cheerT <= 0 && !(this.waveT > 0)) {
         this.cheerPow = 0;
         this.placeCrowd(time);
       }
@@ -1357,6 +1956,7 @@ export class Stadium {
   }
 
   dispose(): void {
+    this.scene.remove(this.dyn);
     for (const d of this.disposables) d.dispose();
     this.disposables = [];
     this.crowdBody?.dispose();

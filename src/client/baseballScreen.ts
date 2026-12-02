@@ -26,7 +26,7 @@ export type BBPadState = 'select' | 'aim' | 'bat' | 'wait';
 
 /** 画面に出すときに呼ぶもの（音・終わったとき） */
 export interface BBHooks {
-  sound: (kind: 'pitch' | 'tick' | 'swing' | 'hit' | 'hitSweet' | 'strike' | 'ball' | 'homer' | 'homerSure' | 'score' | 'cheer' | 'out' | 'end' | 'playball' | 'walkoff') => void;
+  sound: (kind: 'pitch' | 'tick' | 'swing' | 'hit' | 'hitSweet' | 'strike' | 'ball' | 'homer' | 'homerSure' | 'score' | 'cheer' | 'out' | 'end' | 'playball' | 'walkoff' | 'bell' | 'splash') => void;
   onEnd: (g: Baseball, mySlot: number) => void;
   /** ボタンの名前を、投げる・打つに合わせて変える */
   /** 画面のボタンの出し方：select = 球種を選んでいる（A=決定）、aim = 狙って投げる（A=投げる・B=球種）、それ以外はボタンを出さない */
@@ -601,6 +601,11 @@ export class BaseballScreen {
       this.playballShown = true;
       this.message('プレイボール！<small>PLAY BALL</small>', 'playball', 2);
       this.hooks.sound('playball');
+      // クロックタワー：試合開始の鐘とハト
+      if (this.stadiumKind === 'wall') {
+        this.stadium.bell();
+        window.setTimeout(() => this.hooks.sound('bell'), 900);
+      }
       this.stadium.cheer(0.6);
       this.showBoard({ sec: 2.4, b: { big: 'PLAY BALL!', bigStyle: 'burst', sub: STADIUM_EN[this.stadiumKind], ribbon: '#1b8a4a' } });
     }
@@ -721,6 +726,12 @@ export class BaseballScreen {
         // 観客が立ち上がって跳ねる・大型ビジョンに大きく出す
         if (e.r === 'homer' || e.runs > 0) {
           this.stadium.cheer(e.r === 'homer' ? 1 : 0.7);
+          // 点が入ったら観客のウェーブ。クロックタワーはホームランで鐘とハト
+          this.stadium.wave();
+          if (e.r === 'homer' && this.stadiumKind === 'wall') {
+            this.stadium.bell();
+            this.hooks.sound('bell');
+          }
           // 金の放射（下の帯に打った人と結果。帯はチームの色）のあと、点数が切り替わる場面
           const bt = this.game.batter;
           const tc = this.teamHex(bt.team % 2);
@@ -749,6 +760,8 @@ export class BaseballScreen {
             this.showBoard({ sec: 2.6, b: { big: '延長戦', bigStyle: 'burst', sub: `延長${g.inning}回　EXTRA INNING`, ribbon: '#d9661a' } });
           }
         } else say(`${g.inning}回${g.half === 0 ? '表' : '裏'}`, 'change');
+        // 最終回は観客がウェーブで盛り上げる
+        if (g.inning >= g.setup.innings) this.stadium.wave();
         break;
       }
       case 'end': {
@@ -1345,7 +1358,35 @@ export class BaseballScreen {
     }
   }
 
+  /** ハーバー：海まで飛んだホームランの、海に落ちるフレームと場所（プレーごとに1回だけ） */
+  private splashAt: { id: number; t: number; x: number; z: number } | null = null;
+  private checkSplash(): void {
+    const g = this.game;
+    const pl = g.play;
+    if (this.stadiumKind !== 'bay' || !pl || pl.kind !== 'homer') return;
+    if (!this.splashAt || this.splashAt.id !== pl.id) {
+      this.splashAt = { id: pl.id, t: -1, x: 0, z: 0 };
+      const p = g.path;
+      for (let t = Math.max(1, pl.end); t < p.length / 3; t++) {
+        if (p[t * 3 + 1] <= 0.05) {
+          const x = p[t * 3];
+          const z = p[t * 3 + 2];
+          // 外野スタンドと遊歩道の先（海）に落ちたときだけ
+          const spray = (Math.atan2(x, z) * 180) / Math.PI;
+          if (Math.hypot(x, z) >= g.fenceAt(spray) + 2.5 + 2 * 5.5 + 4.5) this.splashAt = { id: pl.id, t, x, z };
+          break;
+        }
+      }
+    }
+    if (this.splashAt.t > 0 && g.playT >= this.splashAt.t) {
+      this.stadium.splash(this.splashAt.x, this.splashAt.z);
+      this.hooks.sound('splash');
+      this.splashAt.t = -1;
+    }
+  }
+
   private updateScene(dt: number): void {
+    this.checkSplash();
     const g = this.game;
     // 選手の位置と動き
     const pose = (slot: number, x: number, z: number, turn: number, move: ViewFighter['move'], frame: number, bb: BBAnim | null = null) => {

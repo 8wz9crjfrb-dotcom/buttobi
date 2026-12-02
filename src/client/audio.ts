@@ -99,6 +99,22 @@ export class Sfx {
     setTimeout(() => this.burst(1.8, 0.3, 2200), 700);
     setTimeout(() => this.burst(1.6, 0.26, 1900), 1500);
   }
+  /** 野球（クロックタワー）：時計台の鐘（ゴーン…を2回） */
+  bell(): void {
+    for (const d of [0, 1100]) {
+      setTimeout(() => {
+        this.tone(392, 2.4, 'sine', 0.16, 388);
+        this.tone(784, 1.8, 'sine', 0.07, 780);
+        this.tone(1176, 1.2, 'triangle', 0.04, 1170);
+      }, d);
+    }
+  }
+  /** 野球（ハーバー）：ホームランが海に落ちた（ザブン） */
+  splash(): void {
+    this.burst(0.5, 0.6, 500);
+    this.tone(180, 0.35, 'sine', 0.18, 60);
+    setTimeout(() => this.burst(0.8, 0.3, 1400), 120);
+  }
   /** 野球：ホームラン確定の演出（キラッと上がっていく音） */
   homerSure(): void {
     this.tone(500, 0.5, 'sine', 0.18, 2200);
