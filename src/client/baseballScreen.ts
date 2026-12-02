@@ -305,7 +305,7 @@ export class BaseballScreen {
     this.ui.className = 'bb-ui';
     this.ui.innerHTML = `
       <div class="bb-board"><div class="bb-inn"></div><div class="bb-teams"></div></div>
-      <div class="bb-count"><div class="bb-bso"></div><div class="bb-bases"><i class="b2"></i><i class="b3"></i><i class="b1"></i></div></div>
+      <div class="bb-count"><div class="bb-bso"></div><div class="bb-bases"><i class="b2"></i><i class="b3"></i><i class="b1"></i><i class="hm"></i><b class="rd"></b><b class="rd"></b><b class="rd"></b><b class="rd"></b></div></div>
       <div class="bb-matchup"></div>
       <div class="bb-speed"></div>
       <div class="bb-pick"><div class="bb-pick-ball"></div>${PITCH_KINDS.map((k) => `<i class="bb-ray" data-ray="${k}"></i><button type="button" data-pk="${k}"><b>${PITCH_NAMES[k]}</b><small></small></button>`).join('')}<button type="button" class="bb-pick-skill"><b></b><small></small></button></div>
@@ -1607,16 +1607,34 @@ export class BaseballScreen {
         lab.style.top = `${((1 - v.y) / 2) * (this.ui.clientHeight || window.innerHeight)}px`;
         showLab = true;
       }
-      // 上の塁の表示：今この瞬間に塁に着いている走者
+      // 上の塁の表示：走っている人は光る点で今いる所を出し（リアルタイム）、塁に着いている（止まっている）人の塁を光らせる
       const lit = [false, false, false];
+      const dots = this.ui.querySelectorAll<HTMLElement>('.bb-bases .rd');
+      let di = 0;
       for (const r of pl.runners) {
-        // アウトになる人の塁は光らせない
-        if (r.out) continue;
+        // アウトになった人は消す
+        if (r.out && g.playT >= outAt(r)) continue;
         const a = this.runnerAt(r.from, r.to, g.playT, r.start, r.v);
-        if (a.done && r.to < 3) lit[r.to] = true;
-        else if (!a.done && r.from >= 0 && g.playT <= BB.runStart) lit[r.from] = true;
+        if (a.done) {
+          if (r.to < 3 && !r.out) lit[r.to] = true;
+          continue;
+        }
+        if (!a.run && r.from >= 0) {
+          lit[r.from] = true;
+          continue;
+        }
+        if (!a.run) continue;
+        // 球場の位置 → 右上の小さなダイヤモンドの位置（ホーム・1塁・3塁を基準に）
+        const u = (a.z - a.x) / (2 * BASES[2][0]);
+        const w = (a.z + a.x) / (2 * BASES[2][0]);
+        const el = dots[di++];
+        if (!el) continue;
+        el.style.left = `${21 + u * 12 - w * 12}px`;
+        el.style.top = `${34 - u * 13 - w * 13}px`;
+        el.classList.add('show');
       }
-      this.ui.querySelectorAll<HTMLElement>('.bb-bases i').forEach((el) => {
+      for (; di < dots.length; di++) dots[di].classList.remove('show');
+      this.ui.querySelectorAll<HTMLElement>('.bb-bases i:not(.hm)').forEach((el) => {
         const i = el.classList.contains('b1') ? 0 : el.classList.contains('b2') ? 1 : 2;
         el.classList.toggle('on', lit[i]);
       });
@@ -1714,7 +1732,8 @@ export class BaseballScreen {
     }
     const dots = (n: number, max: number, cls: string) => Array.from({ length: max }, (_, i) => `<i class="${i < n ? cls : ''}"></i>`).join('');
     this.ui.querySelector<HTMLElement>('.bb-bso')!.innerHTML = `<div><span>B</span>${dots(g.balls, 3, 'b')}</div><div><span>S</span>${dots(g.strikes, 2, 's')}</div><div><span>O</span>${dots(g.outs, 2, 'o')}</div>`;
-    const bases = this.ui.querySelectorAll<HTMLElement>('.bb-bases i');
+    this.ui.querySelectorAll<HTMLElement>('.bb-bases .rd').forEach((el) => el.classList.remove('show'));
+    const bases = this.ui.querySelectorAll<HTMLElement>('.bb-bases i:not(.hm)');
     bases.forEach((el) => {
       const i = el.classList.contains('b1') ? 0 : el.classList.contains('b2') ? 1 : 2;
       el.classList.toggle('on', g.bases[i]);

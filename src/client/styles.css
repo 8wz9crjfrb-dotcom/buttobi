@@ -6519,7 +6519,7 @@ table.rec td:first-child {
 .bb-bases {
   position: relative;
   width: 42px;
-  height: 34px;
+  height: 40px;
 }
 .bb-bases i {
   position: absolute;
@@ -6543,6 +6543,27 @@ table.rec td:first-child {
 .bb-bases .b1 {
   left: 27px;
   top: 15px;
+}
+/* ホーム（小さく）と、走っている人の光る点 */
+.bb-bases .hm {
+  left: 18px;
+  top: 31px;
+  width: 6px;
+  height: 6px;
+}
+.bb-bases .rd {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: #ffd23f;
+  box-shadow: 0 0 6px 2px rgba(255, 210, 63, 0.9);
+  opacity: 0;
+  pointer-events: none;
+}
+.bb-bases .rd.show {
+  opacity: 1;
 }
 .bb-matchup {
   position: absolute;
