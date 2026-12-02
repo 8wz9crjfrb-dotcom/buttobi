@@ -6842,6 +6842,64 @@ table.rec td:first-child {
 .bb-msg.out {
   color: #c8cede;
 }
+/* 野球：試合の始まりに空から球場を見せている間は、上の表示や操作を隠す */
+.bb-ui.flying > :not(.bb-title):not(.bb-msg):not(.bb-flash) {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+/* 球場の名前（空撮の間、下のほうに大きく） */
+.bb-title {
+  position: absolute;
+  left: 50%;
+  bottom: calc(7% + var(--safe-b, 0px));
+  transform: translate(-50%, 20px);
+  opacity: 0;
+  transition: opacity 0.5s, transform 0.5s;
+  text-align: center;
+  pointer-events: none;
+  padding: 10px 34px 12px;
+  background: linear-gradient(90deg, rgba(10, 14, 30, 0), rgba(10, 14, 30, 0.72) 18%, rgba(10, 14, 30, 0.72) 82%, rgba(10, 14, 30, 0));
+  border-top: 2px solid #ffd23f;
+  border-bottom: 2px solid #ffd23f;
+  white-space: nowrap;
+}
+/* 空撮の間は、画面の操作（スティック・ボタン）も隠す */
+body.bb-flying #touch,
+body.bb-flying #pause-btn {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+.bb-title em {
+  display: block;
+  font-style: normal;
+  font-size: min(10px, 1.6vw);
+  color: #9fb0c8;
+  margin-top: 4px;
+}
+.bb-title.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+.bb-title small {
+  display: block;
+  font-size: min(13px, 2vw);
+  font-weight: 800;
+  letter-spacing: 4px;
+  color: #ffd23f;
+}
+.bb-title b {
+  display: block;
+  font-size: min(34px, 5vw);
+  font-weight: 900;
+  color: #fff;
+  text-shadow: 0 3px 0 #1b1b28;
+}
+.bb-title span {
+  display: block;
+  font-size: min(13px, 2vw);
+  color: #d8e0f0;
+  margin-top: 2px;
+}
 /* 野球：試合開始の合図 */
 .bb-msg.playball {
   color: #fff;

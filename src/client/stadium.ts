@@ -40,6 +40,13 @@ export interface StadiumBoard {
 
 /** 球場の種類：day = 昼、night = ナイター、bay = 海沿いの夕方の球場（少し広い）、wall = 外野に高いレンガの壁がある球場 */
 export type StadiumKind = 'day' | 'night' | 'bay' | 'wall';
+/** 球場の英語の名前（大型ビジョンの上・試合前の紹介） */
+export const STADIUM_EN: Record<StadiumKind, string> = {
+  day: 'TOBASE STADIUM',
+  night: 'TOBASE STADIUM',
+  bay: 'TOBASE HARBOR STADIUM',
+  wall: 'TOBASE CLOCK TOWER STADIUM',
+};
 /** 外野フェンスの高さ（m）。wall は高い壁 */
 export function fenceHeight(kind: StadiumKind): number {
   return kind === 'wall' ? 5.2 : 3.2;
@@ -549,40 +556,79 @@ export class Stadium {
     }
     // 時計台（センターの右の奥）
     const [tx, tz] = this.polar(16, 205);
-    const body = this.add(new THREE.Mesh(new THREE.BoxGeometry(12, 56, 12), this.brickMat()));
-    body.position.set(tx, 26, tz);
-    const band = this.add(new THREE.Mesh(new THREE.BoxGeometry(13, 1.2, 13), this.mat(0xe8e0d0)));
-    band.position.set(tx, 46, tz);
-    const roof = this.add(new THREE.Mesh(new THREE.ConeGeometry(9.5, 16, 4), this.mat(0x4f8f7a)));
+    // 塔（レンガの模様が伸びないよう、短い箱を積む）
+    for (let k = 0; k < 7; k++) {
+      const seg = this.add(new THREE.Mesh(new THREE.BoxGeometry(12, 8, 12), this.brickMat()));
+      seg.position.set(tx, -2 + 4 + k * 8, tz);
+    }
+    const roof = this.add(new THREE.Mesh(new THREE.ConeGeometry(10.5, 16, 4), this.mat(0x4f8f7a)));
     roof.position.set(tx, 62, tz);
     roof.rotation.y = Math.PI / 4;
-    // 時計の文字盤（ホームのほうに向ける）
-    const [cc, cg] = this.canvas(128, 128);
-    cg.fillStyle = '#f4efe2';
+    // 時計の文字盤：金の縁・クリーム色の盤・数字（12・3・6・9）と目盛り・太い針。4つの面すべてに付ける
+    const [cc, cg] = this.canvas(256, 256);
+    cg.fillStyle = '#c9a23a';
     cg.beginPath();
-    cg.arc(64, 64, 60, 0, Math.PI * 2);
+    cg.arc(128, 128, 126, 0, Math.PI * 2);
     cg.fill();
-    cg.strokeStyle = '#2a2a2a';
-    cg.lineWidth = 6;
-    cg.stroke();
-    cg.fillStyle = '#2a2a2a';
-    for (let k = 0; k < 12; k++) {
-      const a = (k / 12) * Math.PI * 2;
-      cg.fillRect(64 + Math.sin(a) * 48 - 3, 64 - Math.cos(a) * 48 - 3, 6, 6);
-    }
-    cg.lineWidth = 6;
+    cg.fillStyle = '#6a4a1a';
     cg.beginPath();
-    cg.moveTo(64, 64);
-    cg.lineTo(64, 26);
-    cg.moveTo(64, 64);
-    cg.lineTo(92, 74);
-    cg.stroke();
+    cg.arc(128, 128, 114, 0, Math.PI * 2);
+    cg.fill();
+    cg.fillStyle = '#fbf6e8';
+    cg.beginPath();
+    cg.arc(128, 128, 108, 0, Math.PI * 2);
+    cg.fill();
+    cg.fillStyle = '#1e1e24';
+    for (let k = 0; k < 60; k++) {
+      const a = (k / 60) * Math.PI * 2;
+      const big = k % 5 === 0;
+      cg.save();
+      cg.translate(128 + Math.sin(a) * 98, 128 - Math.cos(a) * 98);
+      cg.rotate(a);
+      cg.fillRect(big ? -4 : -1.5, big ? -9 : -4, big ? 8 : 3, big ? 18 : 8);
+      cg.restore();
+    }
+    cg.font = 'bold 40px serif';
+    cg.textAlign = 'center';
+    cg.textBaseline = 'middle';
+    for (const [n, a] of [['12', 0], ['3', 90], ['6', 180], ['9', 270]] as const) {
+      const r = (a * Math.PI) / 180;
+      cg.fillText(n, 128 + Math.sin(r) * 70, 130 - Math.cos(r) * 70);
+    }
+    // 針（10時10分）
+    const hand = (deg: number, len: number, w: number) => {
+      cg.save();
+      cg.translate(128, 128);
+      cg.rotate((deg * Math.PI) / 180);
+      cg.beginPath();
+      cg.moveTo(-w / 2, 12);
+      cg.lineTo(w / 2, 12);
+      cg.lineTo(w / 4, -len);
+      cg.lineTo(0, -len - 10);
+      cg.lineTo(-w / 4, -len);
+      cg.closePath();
+      cg.fill();
+      cg.restore();
+    };
+    hand(305, 50, 14);
+    hand(60, 82, 9);
+    cg.fillStyle = '#c9a23a';
+    cg.beginPath();
+    cg.arc(128, 128, 9, 0, Math.PI * 2);
+    cg.fill();
     const fm = new THREE.MeshBasicMaterial({ map: this.tex(cc), transparent: true });
     this.disposables.push(fm);
-    const face = this.add(new THREE.Mesh(new THREE.CircleGeometry(4.8, 32), fm));
-    const dir = new THREE.Vector3(-tx, 0, -tz).normalize();
-    face.position.set(tx + dir.x * 6.1, 38, tz + dir.z * 6.1);
-    face.lookAt(0, 38, 0);
+    // 時計の部屋（少し出っぱらせて、文字盤を大きく付ける）
+    const room = this.add(new THREE.Mesh(new THREE.BoxGeometry(14, 14, 14), this.mat(0xe8e0d0)));
+    room.position.set(tx, 38, tz);
+    const band2 = this.add(new THREE.Mesh(new THREE.BoxGeometry(15, 1.2, 15), this.mat(0x4f8f7a)));
+    band2.position.set(tx, 45.6, tz);
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2;
+      const face = this.add(new THREE.Mesh(new THREE.CircleGeometry(6.2, 40), fm));
+      face.position.set(tx + Math.sin(a) * 7.05, 38, tz + Math.cos(a) * 7.05);
+      face.rotation.y = a;
+    }
     // 外野スタンドの後ろの木
     const leaf = this.mat(0x3f7a3a);
     const trunk = this.mat(0x6a4a30);
@@ -1179,7 +1225,7 @@ export class Stadium {
     g.font = 'bold 34px sans-serif';
     g.textAlign = 'left';
     g.textBaseline = 'middle';
-    g.fillText('TOBASE STADIUM', 28, 34);
+    g.fillText(STADIUM_EN[this.kind], 28, 34, 960);
     // スコアの表（イニングごと）
     const n = Math.max(b.innings, b.lines[0].length, b.lines[1].length);
     const x0 = 260;

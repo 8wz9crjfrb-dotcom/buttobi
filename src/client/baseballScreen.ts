@@ -8,7 +8,7 @@ import { Baseball, bbLine, bbMvp, BASES, BAT_SKILLS, BB, FIELD_POS, fieldPos, ST
 import { BTN_A, BTN_B } from '../shared/types';
 import type { InputState, ViewFighter } from '../shared/types';
 import { FighterModel, batGeometry, batStyle, type BBAnim } from './fighterModel';
-import { Stadium, stadiumLighting, type StadiumBoard, type StadiumKind } from './stadium';
+import { Stadium, STADIUM_EN, stadiumLighting, type StadiumBoard, type StadiumKind } from './stadium';
 
 /** 大型ビジョンに大きく出す場面 */
 type BoardScene = Pick<StadiumBoard, 'big' | 'bigStyle' | 'sub' | 'ribbon' | 'hero' | 'from' | 'to' | 'p'>;
@@ -19,7 +19,7 @@ export const STADIUMS: { id: string; name: string; desc: string; thumb: string }
   { id: 'day', name: 'トバセ・スタジアム', desc: '昼の屋外球場', thumb: 'linear-gradient(#7cc4ff 0 45%, #2f8f3a 45% 75%, #c98a4b 75%)' },
   { id: 'night', name: 'トバセ・スタジアム（ナイター）', desc: '照明が光る夜の球場', thumb: 'radial-gradient(circle at 20% 18%, #fffbe0 0 4%, transparent 5%), radial-gradient(circle at 80% 18%, #fffbe0 0 4%, transparent 5%), linear-gradient(#0a1230 0 45%, #2c8a3c 45% 75%, #b8844f 75%)' },
   { id: 'bay', name: 'トバセ・ハーバースタジアム', desc: '海沿いの少し広い球場', thumb: 'linear-gradient(#7a4c9c 0 30%, #ff9e5e 30% 45%, #2c5f8a 45% 55%, #2c8a3c 55% 80%, #b8844f 80%)' },
-  { id: 'wall', name: '（仮）レンガの球場', desc: '外野に高いレンガの壁', thumb: 'linear-gradient(#9fd4ff 0 40%, #a0503c 40% 55%, #2c8a3c 55% 80%, #b8844f 80%)' },
+  { id: 'wall', name: 'トバセ・クロックタワースタジアム', desc: '外野に高いレンガの壁', thumb: 'linear-gradient(#9fd4ff 0 40%, #a0503c 40% 55%, #2c8a3c 55% 80%, #b8844f 80%)' },
 ];
 
 export type BBPadState = 'select' | 'aim' | 'bat' | 'wait';
@@ -123,6 +123,21 @@ export class BaseballScreen {
     const g = this.game;
     return g.phase === 'ready' && g.timer > BB.readyT && g.inning === 1 && g.half === 0 && g.pa === 0 && g.log.length === 0;
   }
+  /** 試合の始まり：球場を空から見せている間の進み具合（0〜1。見せていなければ -1） */
+  private get flyU(): number {
+    const g = this.game;
+    if (!this.opening) return -1;
+    const left = g.timer - (BB.readyT + BB.openT - BB.flyT);
+    return left > 0 ? 1 - left / BB.flyT : -1;
+  }
+  /** 空撮を飛ばす（画面のタップ） */
+  private skipFly = false;
+  private onSkipTap = (): void => {
+    if (this.flyU >= 0) this.skipFly = true;
+  };
+  /** 球場の名前を出したか */
+  private titleShown = false;
+  private stadiumKind: StadiumKind = 'day';
   /** 試合開始の合図（プレイボール）を出したか */
   private playballShown = false;
   private introT = 0;
@@ -175,6 +190,7 @@ export class BaseballScreen {
     // 空の色・霧・光は球場ごと（ナイターは、空からの光を弱くして、照明塔からの白い光で照らす）
     const kind = ((STADIUM_IDS as readonly string[]).includes(stadiumId) ? stadiumId : 'day') as StadiumKind;
     stadiumLighting(s, kind);
+    this.stadiumKind = kind;
     this.stadium = new Stadium(s, (deg) => this.game.fenceAt(deg), BB.foulDeg, kind);
     const add = <T extends THREE.Object3D>(o: T): T => {
       s.add(o);
@@ -311,11 +327,13 @@ export class BaseballScreen {
       <div class="bb-auto"></div>
       <div class="bb-timing"></div>
       <div class="bb-flash"></div>
+      <div class="bb-title"></div>
       <div class="bb-msg"></div>
       <div class="bb-intro"></div>
       <div class="bb-cutin"><i class="bar top"></i><i class="bar bot"></i><div class="face"></div><div class="glow"></div><div class="txt"><span class="lab"></span><b class="nm"></b><span class="ds"></span></div><div class="who"></div></div>
       <div class="bb-help"></div>`;
     uiRoot.appendChild(this.ui);
+    window.addEventListener('pointerdown', this.onSkipTap);
     // 球種のボタン（投げる番のときだけ出す）
     this.ui.querySelectorAll<HTMLButtonElement>('[data-pk]').forEach((b) =>
       b.addEventListener('pointerdown', (ev) => {
@@ -527,6 +545,9 @@ export class BaseballScreen {
       steps++;
       const g = this.game;
       const mine = this.myInput(my);
+      // CPU戦：空から見せている間は、Aかタップで飛ばせる（オンラインはみんなそろって進むので飛ばさない）
+      if (!online && (this.skipFly || (my.buttons & BTN_A) !== 0) && this.flyU > 0.15) g.timer = BB.readyT + BB.openT - BB.flyT;
+      this.skipFly = false;
       if (online) {
         g.stepMirror(this.mySlot, mine);
         const send = this.hooks.send!;
@@ -562,12 +583,26 @@ export class BaseballScreen {
     }
     this.prevPhase = g0.phase;
     // 試合の始まり：プレイボールの合図（大きな文字・サイレン・歓声・大型ビジョン）
-    if (!this.playballShown && g0.phase === 'ready' && g0.inning === 1 && g0.half === 0 && g0.pa === 0 && g0.balls + g0.strikes === 0 && g0.log.length === 0) {
+    // 試合の始まり：まず空から球場を見せて、球場の名前を出す（その間は上の表示などを隠す。CPU戦はAかタップで飛ばせる）
+    const fu = this.flyU;
+    this.ui.classList.toggle('flying', fu >= 0);
+    document.body.classList.toggle('bb-flying', fu >= 0);
+    const title = this.ui.querySelector<HTMLElement>('.bb-title')!;
+    if (fu >= 0.12 && !this.titleShown) {
+      this.titleShown = true;
+      const st = STADIUMS.find((x) => x.id === this.stadiumKind) ?? STADIUMS[1];
+      title.innerHTML = `<small>${esc(STADIUM_EN[this.stadiumKind])}</small><b>${esc(st.name)}</b><span>${esc(st.desc)}</span>${online ? '' : '<em>タップでとばす</em>'}`;
+      title.classList.add('show');
+      this.stadium.cheer(0.4);
+      this.hooks.sound('cheer');
+    }
+    if (title.classList.contains('show') && (fu < 0 || fu > 0.94)) title.classList.remove('show');
+    if (!this.playballShown && g0.phase === 'ready' && g0.inning === 1 && g0.half === 0 && g0.pa === 0 && g0.balls + g0.strikes === 0 && g0.log.length === 0 && g0.timer <= BB.readyT + BB.openT - BB.flyT) {
       this.playballShown = true;
       this.message('プレイボール！<small>PLAY BALL</small>', 'playball', 2);
       this.hooks.sound('playball');
       this.stadium.cheer(0.6);
-      this.showBoard({ sec: 2.4, b: { big: 'PLAY BALL!', bigStyle: 'burst', sub: 'TOBASE STADIUM', ribbon: '#1b8a4a' } });
+      this.showBoard({ sec: 2.4, b: { big: 'PLAY BALL!', bigStyle: 'burst', sub: STADIUM_EN[this.stadiumKind], ribbon: '#1b8a4a' } });
     }
     // 打席に入るとき：打者と投手の、この試合の成績を出す（2.8秒）
     if (g0.phase === 'ready' && !g0.finished && g0.pa !== this.introPa && !this.opening) {
@@ -1489,7 +1524,16 @@ export class BaseballScreen {
     // 球を捕ったあと（ホームランはダイヤモンドを回るころ）は、内野全体を上から見て、走者がどこまで行くか分かるようにする
     // ホームランは花火を見せてから
     const diamond = !!pl && pl.kind !== 'foul' && g.playT >= (pl.kind === 'homer' ? pl.end + 130 : pl.tf + 8);
-    if (g.finished) {
+    const fly = this.flyU;
+    if (fly >= 0) {
+      // 試合の始まり：空撮のように、3塁側の上空からホームの後ろへ回りながら下りてくる（外野の向こうの景色が見えるように）
+      const e = fly * fly * (3 - 2 * fly);
+      const ang = ((115 + e * 65) * Math.PI) / 180;
+      const r = 175 - e * 75;
+      cp.set(Math.sin(ang) * r, 95 - e * 55, 45 + Math.cos(ang) * r);
+      look.set(0, 6, 62 + e * 8);
+      fov = 52;
+    } else if (g.finished) {
       // 試合終了：選手たちを正面から
       cp.set(0, 2.4, 2.5);
       look.set(0, 1.0, 10.5);
@@ -1839,6 +1883,8 @@ export class BaseballScreen {
   }
 
   dispose(): void {
+    window.removeEventListener('pointerdown', this.onSkipTap);
+    document.body.classList.remove('bb-flying');
     window.clearTimeout(this.cutinTimer);
     this.portraitR?.dispose();
     this.portraitR?.forceContextLoss();
