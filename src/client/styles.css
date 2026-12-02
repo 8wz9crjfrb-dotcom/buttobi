@@ -572,6 +572,45 @@ input[inputmode='numeric'] {
   text-shadow: 0 6px 0 #6b2c00, 0 0 30px rgba(255, 180, 0, 0.6);
 }
 
+.hud-stage {
+  position: absolute;
+  left: 50%;
+  bottom: calc(24% + var(--safe-b, 0px));
+  transform: translate(-50%, 16px);
+  opacity: 0;
+  transition: opacity 0.35s, transform 0.35s;
+  text-align: center;
+  pointer-events: none;
+  padding: 6px 30px 8px;
+  background: linear-gradient(90deg, rgba(10, 14, 30, 0), rgba(10, 14, 30, 0.7) 18%, rgba(10, 14, 30, 0.7) 82%, rgba(10, 14, 30, 0));
+  border-top: 2px solid #ffd23f;
+  border-bottom: 2px solid #ffd23f;
+  white-space: nowrap;
+  color: #fff;
+  z-index: 3;
+}
+.hud-stage.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+.hud-stage small {
+  display: block;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 4px;
+  color: #ffd23f;
+}
+.hud-stage b {
+  display: block;
+  font-size: min(26px, 4.4vw);
+  font-weight: 900;
+  text-shadow: 0 2px 0 #1b1b28;
+}
+.hud-stage span {
+  display: block;
+  font-size: 11px;
+  color: #d8e0f0;
+}
 .hud-center.pop {
   animation: pop 0.5s ease-out;
 }

@@ -70,6 +70,10 @@ export interface BuiltStage {
   platformMeshes: THREE.Object3D[];
   /** 毎フレームの動き */
   animate(time: number, dt: number): void;
+  /** 試合の出来事に背景が反応する（ko = だれかが撃墜された、big = 大きな一撃。x, y は起きた場所） */
+  react(kind: 'ko' | 'big', x: number, y: number): void;
+  /** 試合の様子（キャラごとのダメージ%）を背景に渡す（AIラボのグラフなど） */
+  feed(damage: number[]): void;
   dispose(): void;
 }
 
@@ -111,6 +115,16 @@ export class Kit {
 
   anim(f: Anim): void {
     this.animators.push(f);
+  }
+  private reactors: ((kind: 'ko' | 'big', x: number, y: number) => void)[] = [];
+  private feeders: ((damage: number[]) => void)[] = [];
+  /** 試合の出来事への反応を足す */
+  onReact(f: (kind: 'ko' | 'big', x: number, y: number) => void): void {
+    this.reactors.push(f);
+  }
+  /** 試合の様子（ダメージ%）を受け取る */
+  onFeed(f: (damage: number[]) => void): void {
+    this.feeders.push(f);
   }
 
   // ---------------------------------------------------------------- 材質
@@ -311,6 +325,12 @@ export class Kit {
       platformMeshes: this.platformMeshes,
       animate: (t, dt) => {
         for (const a of animators) a(t, dt);
+      },
+      react: (kind, x, y) => {
+        for (const r of this.reactors) r(kind, x, y);
+      },
+      feed: (damage) => {
+        for (const f of this.feeders) f(damage);
       },
       dispose: () => disposables.forEach((d) => d.dispose()),
     };

@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { heartGeometry } from './heartShape';
+import { addStageExtras } from './stageExtras';
 import type { StageDef } from '../shared/stages';
 import type { Quality } from './renderer';
 import {
@@ -62,6 +63,15 @@ export function buildStageScene(stage: StageDef, quality: Quality): BuiltStage {
     case 'room':
       buildRoom(kit);
       break;
+  }
+  // 背景の動きと、撃墜などへの反応（ステージごと）
+  addStageExtras(kit);
+  // 背景が明るいステージは、キャラが背景に埋もれないよう、奥（足場より後ろ）を少しだけ暗くする
+  const dim = { gacha: 0.16, studio: 0.16, lab: 0.14 }[stage.theme.kind as string];
+  if (dim) {
+    const veil = kit.plane(400, 220, kit.basic(0x14182a, { transparent: true, opacity: dim, depthWrite: false, fog: false }), kit.cx, kit.m.top, -7);
+    // 手前の光や火花より先に描く（それらは暗くしない）
+    veil.renderOrder = -1;
   }
   return kit.finish();
 }

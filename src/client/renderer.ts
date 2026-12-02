@@ -847,6 +847,7 @@ export class GameRenderer {
     }
     this.updateParticles(dt);
     this.built?.animate(this.time, dt);
+    if (view) this.built?.feed(view.fighters.map((f) => f.damage));
     if (this.composer) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
     this.renderMenuChar(dt);
@@ -1478,6 +1479,8 @@ export class GameRenderer {
       this.costumeHit(e);
       const power = Math.min(1, e.p / 16);
       const color = power > 0.6 ? 0xff7a2a : 0xffe066;
+      // とても強い一撃は、背景も少し反応する
+      if (power >= 0.9) this.built?.react('big', e.x, e.y);
       const n = 6 + Math.round(power * 10);
       for (let i = 0; i < n; i++) {
         const a = Math.random() * Math.PI * 2;
@@ -1497,6 +1500,8 @@ export class GameRenderer {
       }
       this.spawn(this.ringGeo, color, e.x, e.y, 0, 0, 1, 26, 0.3, true);
       this.koBeam(e.x, e.y, color);
+      // 背景も盛り上がる（ステージごと）
+      this.built?.react('ko', e.x, e.y);
       this.shake = 1.1;
       // UR 衣装の人が撃墜したとき：虹色の大爆発と、虹色の光の柱
       const killer = e.a !== undefined ? this.setup?.players.find((x) => x.slot === e.a) : undefined;
@@ -2635,8 +2640,22 @@ export class GameRenderer {
     this.shake *= Math.pow(0.02, dt);
     const sx = (Math.random() - 0.5) * this.shake;
     const sy = (Math.random() - 0.5) * this.shake;
-    this.camera.position.set(this.camPos.x + sx, this.camPos.y + sy, this.camPos.z);
-    this.camera.lookAt(this.camLook.x + sx, this.camLook.y + sy, 0);
+    // 試合開始のカウントダウンの間：ステージ全体を少し斜め上の遠くから見せて、だんだんキャラに寄る
+    const ic = view.countdown > 0 && !view.ended ? Math.min(1, view.countdown / COUNTDOWN_FRAMES) : 0;
+    if (ic > 0) {
+      const w = ic * ic * (3 - 2 * ic);
+      const mx = (m.x1 + m.x2) / 2;
+      const px = this.camPos.x + (mx - this.camPos.x) * w + w * 9;
+      const py = this.camPos.y + w * 5;
+      const pz = this.camPos.z + w * 17;
+      const lx = this.camLook.x + (mx - this.camLook.x) * w;
+      const ly = this.camLook.y + (m.top + 2 - this.camLook.y) * w;
+      this.camera.position.set(px, py, pz);
+      this.camera.lookAt(lx, ly, 0);
+    } else {
+      this.camera.position.set(this.camPos.x + sx, this.camPos.y + sy, this.camPos.z);
+      this.camera.lookAt(this.camLook.x + sx, this.camLook.y + sy, 0);
+    }
     this.sun.target.position.set(this.camLook.x, 0, 0);
     this.sun.position.set(this.camLook.x - 8, 20, 14);
   }

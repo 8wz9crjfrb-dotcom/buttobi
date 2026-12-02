@@ -1,6 +1,7 @@
 // 対戦中の表示（ダメージ%・残機・タイマー・カウントダウン）
 
 import { BOUNTY, VAULT } from '../shared/moves';
+import { getStage } from '../shared/stages';
 import { areaColor, ballTeamOf, getCharacter, playerColor, TEAM_COLORS, TEAM_NAMES } from '../shared/characters';
 import { COUNTDOWN_FRAMES, respawnWait } from '../shared/sim';
 import { ballStats } from '../shared/ballThrow';
@@ -46,6 +47,8 @@ export class Hud {
   private overtimeFrom: number | undefined;
   private respawnWaitF = 100;
   private revive: HTMLElement = document.createElement('div');
+  /** 試合開始のステージ名の帯 */
+  private stageTitle: HTMLElement = document.createElement('div');
 
   constructor() {
     this.el = document.getElementById('hud')!;
@@ -138,7 +141,11 @@ export class Hud {
     this.center.className = 'hud-center';
     this.net.className = 'hud-net';
     this.revive.className = 'hud-revive hidden';
-    this.el.append(wrap, this.timer, this.center, this.net, this.revive);
+    // ステージ名（カウントダウンの前半に、下のほうに出す）
+    const st = getStage(setup.stageId);
+    this.stageTitle.className = 'hud-stage';
+    this.stageTitle.innerHTML = training ? '' : `<small>STAGE</small><b>${st.name}</b>${st.charId ? `<span>${getCharacter(st.charId).name}のステージ</span>` : ''}`;
+    this.el.append(wrap, this.timer, this.center, this.net, this.revive, this.stageTitle);
     this.lastCenter = '';
     this.area = null;
     this.ball = null;
@@ -448,6 +455,7 @@ export class Hud {
       this.revive.textContent = rv;
       this.revive.classList.toggle('hidden', !rv);
     }
+    this.stageTitle.classList.toggle('show', v.countdown > 45 && !v.ended && !!this.stageTitle.innerHTML);
     let c = '';
     if (v.countdown > 0) c = v.countdown > 100 ? '3' : v.countdown > 50 ? '2' : '1';
     else if (v.frame < 210) c = 'GO!';
