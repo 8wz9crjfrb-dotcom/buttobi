@@ -7,6 +7,7 @@ import { ballTeamOf, CHARACTERS, RANDOM_CHAR, getCharacter, HIDDEN_CHARS, PREVIE
 import { THROW, throwPath, throwVelocity, ballStats, passVelocity, pickPassMate } from '../shared/ballThrow';
 import { FREE_STAMPS, picStamp, PIC_STAMPS, setStampPortrait, tierName } from './stamps';
 import { cardBgAttrs, CARD_BG_GROUPS, CARD_BGS } from './cardBgs';
+import { Highlight, type ClipFrame } from './highlight';
 import { ITEM_COST, ITEM_DUP_REFUND, itemCounts, ownsBg, pullItems, stampTier, type ItemPull } from './items';
 import { MAX_PLAYERS, PREDICT_FRAMES, PREDICT_REWARD, predictCoins, predictOdds, STAMPS, isRoomCode, type LobbyInfo, type TourInfo } from '../shared/protocol';
 import { matchAt, nextMatch, roundName, THIRD } from '../shared/tournament';
@@ -402,6 +403,9 @@ function startSession(s: Session): void {
   // HUDの顔アイコン（キャラと衣装ごとに作って使い回す）
   const faces: Record<number, string> = {};
   for (const p of s.setup.players) faces[p.slot] = renderer.portrait(p.charId, p.costume);
+  highlight.reset();
+  // VS 画面を出すときは、ステージ名はそのあとに出す
+  hud.afterVs = !isTraining && !s.setup.rules.horde;
   hud.setup(s.setup, s.mySlot, isTraining, faces);
   autoQ.reset();
   resetTally();
@@ -413,6 +417,53 @@ function startSession(s: Session): void {
   clearScreen();
   void keepAwake(true);
   void enterFullscreenLandscape();
+  // 試合の前に、対戦する同士を並べた VS 画面（練習・100人組手・チュートリアルは出さない）
+  if (!isTraining && !s.setup.rules.horde) showVersus(s.setup, faces, s.mySlot);
+}
+
+let vsEl: HTMLElement | null = null;
+/** VS 画面：顔・名前・キャラ名（オンラインは称号とカード背景も）。チーム戦はチームごとに左右へ分ける */
+function showVersus(setup: MatchSetup, faces: Record<number, string>, mySlot: number | null): void {
+  vsEl?.remove();
+  const el = document.createElement('div');
+  el.className = 'vs-screen';
+  const teams = setup.rules.teams || isTwoTeam(setup.rules.mode);
+  const lp = (slot: number) => lobby?.players.find((p) => p.slot === slot);
+  const card = (p: MatchSetup['players'][number]) => {
+    const l = lp(p.slot);
+    // 自分は自分のプロフィール、ほかの人はロビーで届いた称号とカード背景
+    const mine = p.slot === mySlot;
+    const prof = mine ? myProfile() : null;
+    const title = mine ? prof!.title : (l?.pt ?? '');
+    const bg = cardBgAttrs(mine ? prof!.bg : l?.pb);
+    const col = hex(playerColor(setup, p.slot));
+    const ch = getCharacter(p.charId);
+    return `<div class="vs-card ${bg.cls}" style="--pc:${col};${bg.style}"><div class="vs-face" style="background-image:url(${faces[p.slot] ?? ''})"></div><div class="vs-info"><b>${esc(p.name)}</b><span>${esc(ch.name)}</span>${title ? `<em>${esc(title)}</em>` : ''}</div></div>`;
+  };
+  let html: string;
+  if (teams) {
+    const t0 = setup.players.filter((p) => (p.team ?? 0) % 2 === 0);
+    const t1 = setup.players.filter((p) => (p.team ?? 0) % 2 === 1);
+    html = `<div class="vs-side left">${t0.map(card).join('')}</div><div class="vs-mark">VS</div><div class="vs-side right">${t1.map(card).join('')}</div>`;
+  } else if (setup.players.length === 2) {
+    html = `<div class="vs-side left">${card(setup.players[0])}</div><div class="vs-mark">VS</div><div class="vs-side right">${card(setup.players[1])}</div>`;
+  } else {
+    // 3人以上のバトルロイヤル：横に並べて、間に VS
+    html = `<div class="vs-row">${setup.players.map((p, i) => `${i ? '<i class="vs-mini">VS</i>' : ''}${card(p)}`).join('')}</div>`;
+  }
+  el.innerHTML = `<div class="vs-band"></div>${html}`;
+  document.getElementById('app')!.appendChild(el);
+  vsEl = el;
+  sfx.beep(true);
+  setTimeout(() => sfx.buff(), 250);
+  // カウントダウンの前半だけ見せる（試合の時間は変えない）
+  setTimeout(() => {
+    el.classList.add('out');
+    setTimeout(() => {
+      el.remove();
+      if (vsEl === el) vsEl = null;
+    }, 300);
+  }, 1250);
 }
 
 // ---------------------------------------------------------------------------
@@ -816,6 +867,50 @@ function updateCooldownUI(f: Fighter | null): void {
 let prevT = performance.now();
 /** 残り10秒の音を最後に鳴らした秒 */
 let lastTickSec = -1;
+// ---------------------------------------------------------------------------
+// 撃墜ハイライト：試合のあと、いちばん派手な撃墜をスローで振り返る（タップで飛ばせる）
+const highlight = new Highlight();
+let replay: { frames: ClipFrame[]; i: number; acc: number; done: () => void; el: HTMLElement; skip: boolean } | null = null;
+const REPLAY_SPEED = 0.5;
+
+function playHighlight(done: () => void): void {
+  const frames = highlight.take();
+  if (!frames) return done();
+  hud.show(false);
+  touchEl.classList.add('hidden');
+  pauseBtn.classList.add('hidden');
+  const el = document.createElement('div');
+  el.className = 'replay-ui';
+  el.innerHTML = `<div class="rp-badge"><i></i>HIGHLIGHT<small>ベストな撃墜</small></div><div class="rp-skip">タップでとばす</div><div class="rp-bars"><b></b><b></b></div>`;
+  document.getElementById('app')!.appendChild(el);
+  const r = { frames, i: 0, acc: 0, done, el, skip: false };
+  replay = r;
+  // 少し間をおいてから、タップで飛ばせるようにする（試合の最後のタップで飛ばさないように）
+  setTimeout(() => el.addEventListener('pointerdown', () => (r.skip = true), { once: true }), 400);
+  sfx.swap();
+}
+
+function stepReplay(dt: number): void {
+  const r = replay!;
+  r.acc += dt * REPLAY_SPEED;
+  let evs: GameEvent[] = [];
+  while (r.i < r.frames.length - 1 && r.acc >= r.frames[r.i].dt) {
+    r.acc -= r.frames[r.i].dt;
+    r.i++;
+    evs = evs.concat(r.frames[r.i].events);
+  }
+  const f = r.frames[r.i];
+  if (evs.length) playEvents(evs, null, f.view);
+  renderer.localSlot = null;
+  renderer.render(f.view, dt * REPLAY_SPEED, evs);
+  if (r.skip || r.i >= r.frames.length - 1) {
+    replay = null;
+    r.el.classList.add('out');
+    setTimeout(() => r.el.remove(), 300);
+    r.done();
+  }
+}
+
 function loop(t: number): void {
   const dt = Math.min(0.1, (t - prevT) / 1000);
   prevT = t;
@@ -827,11 +922,20 @@ function loop(t: number): void {
     requestAnimationFrame(loop);
     return;
   }
+  // 撃墜ハイライトの再生中は、試合を進めずに覚えておいた場面を流す
+  if (replay) {
+    stepReplay(dt);
+    updateFps(t);
+    requestAnimationFrame(loop);
+    return;
+  }
   let events: GameEvent[] = [];
   if (session) {
     const r = session.frame(dt);
     if (r.view) lastView = r.view;
     events = r.events;
+    // 撃墜ハイライト用に、試合の場面を覚えておく（練習・100人組手・チュートリアルは除く）
+    if (session.kind !== 'demo' && r.view && !session.setup.rules.horde && !(session instanceof LocalSession && session.training)) highlight.record(r.view, events, dt);
     if (session.kind !== 'demo' && lastView) {
       hud.update(lastView, events);
       updateCooldownUI(session.myFighter());
@@ -866,7 +970,9 @@ function loop(t: number): void {
       else if (session.kind === 'local' && !session.training && session.sim.finished && !resultsShown) {
         resultsShown = true;
         renderWatch();
-        showResults(session.sim.results(), session.setup, false);
+        const res = session.sim.results();
+        const st = session.setup;
+        playHighlight(() => showResults(res, st, false));
       }
     }
   }
@@ -1899,7 +2005,10 @@ function showCharSelect(o: CharSelectOptions): void {
             return;
           }
           renderer.showPreview(picked, o.slot, myCostume(picked));
+          // 選んだら、くるっと回って決めポーズ（ジングルといっしょに）
+          renderer.previewAction(false);
           sfx.jingle(picked);
+          sfx.swap();
         }),
       );
       // 衣装を選ぶ（持っている衣装だけ）
@@ -2278,6 +2387,19 @@ function showTitle(): void {
      ${tip}`,
     'overlay title-screen',
     (root) => {
+      // キャラたちが決めポーズで並ぶ（描くのに少し時間がかかるので、画面を出してから）
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (!root.isConnected) return;
+          const ids = CHARACTERS.filter((c) => !HIDDEN_CHARS.includes(c.id)).map((c) => c.id);
+          const img = document.createElement('img');
+          img.className = 'title-lineup';
+          img.alt = '';
+          img.draggable = false;
+          img.src = renderer.lineup(ids);
+          root.prepend(img);
+        }),
+      );
       root.querySelector('#go')!.addEventListener('click', () => {
         unlockAudio();
         settings.name = (root.querySelector('#name') as HTMLInputElement).value.trim().slice(0, 10);
@@ -5138,7 +5260,8 @@ const net = new NetClient({
     if (session?.kind === 'net') {
       resultsShown = true;
       renderWatch();
-      showResults(results, session.setup, true);
+      const st = session.setup;
+      playHighlight(() => showResults(results, st, true));
     }
   },
   onError(code, msg) {
@@ -5226,6 +5349,20 @@ const net = new NetClient({
   },
 });// ルームでは、自分のフレンドコードの印を見せる（フレンドと一緒に戦った回数を数えるため）
 net.friendHash = () => social.hash;
+// ボタンを押したときの手ざわり：押した瞬間に軽く振動（対応している端末だけ。iPhone のブラウザは振動できない）
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    const t = (e.target as HTMLElement | null)?.closest('button, .btn, .m-btn, .m-plate, .stage-card, .char-card, .team-chip');
+    if (t && settings.vibration) vibrate(8);
+  },
+  { passive: true },
+);
+// VS 画面で相手に見せる、自分の称号とカード背景
+net.profileTag = () => {
+  const p = myProfile();
+  return { ...(p.title ? { pt: p.title } : {}), ...(p.bg ? { pb: p.bg } : {}) };
+};
 
 
 function createRoom(attempt: number): void {

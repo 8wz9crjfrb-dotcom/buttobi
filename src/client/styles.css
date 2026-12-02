@@ -7598,3 +7598,283 @@ body.bb-flying #pause-btn {
   12% { opacity: 1; }
   100% { opacity: 0; }
 }
+
+/* ---------- 試合前の VS 画面 ---------- */
+.vs-screen {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2vw;
+  padding: 0 calc(16px + var(--safe-r, 0px)) 0 calc(16px + var(--safe-l, 0px));
+  background: radial-gradient(ellipse at center, rgba(20, 24, 50, 0.82), rgba(6, 8, 20, 0.94));
+  pointer-events: none;
+  animation: vs-in 0.25s ease-out;
+}
+.vs-screen.out {
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+@keyframes vs-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.vs-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 46%;
+  transform: translateY(-50%) skewY(-4deg);
+  background: linear-gradient(90deg, rgba(255, 90, 90, 0.28), rgba(255, 255, 255, 0.04) 45%, rgba(255, 255, 255, 0.04) 55%, rgba(79, 157, 255, 0.28));
+  border-top: 2px solid rgba(255, 210, 63, 0.7);
+  border-bottom: 2px solid rgba(255, 210, 63, 0.7);
+}
+.vs-side {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  max-width: 38vw;
+}
+.vs-side.left {
+  align-items: flex-end;
+  animation: vs-slide-l 0.4s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+.vs-side.right {
+  align-items: flex-start;
+  animation: vs-slide-r 0.4s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+@keyframes vs-slide-l {
+  from { transform: translateX(-60vw); }
+  to { transform: translateX(0); }
+}
+@keyframes vs-slide-r {
+  from { transform: translateX(60vw); }
+  to { transform: translateX(0); }
+}
+.vs-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 96vw;
+  animation: vs-pop 0.35s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+@keyframes vs-pop {
+  from { transform: scale(0.6); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+.vs-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 6px 6px;
+  border-radius: 12px;
+  background: rgba(20, 24, 44, 0.92);
+  border: 2px solid var(--pc);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--pc) 60%, transparent);
+  min-width: 0;
+}
+.vs-face {
+  width: min(64px, 9vw);
+  height: min(64px, 9vw);
+  flex: none;
+  border-radius: 10px;
+  background: #e9eef8 center / cover no-repeat;
+  border: 2px solid var(--pc);
+}
+.vs-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: #fff;
+  line-height: 1.2;
+}
+.vs-info b {
+  font-size: min(18px, 2.6vw);
+  font-weight: 900;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vs-info span {
+  font-size: min(12px, 1.8vw);
+  color: #c9d4e8;
+  white-space: nowrap;
+}
+.vs-info em {
+  font-style: normal;
+  font-size: min(11px, 1.6vw);
+  font-weight: 800;
+  color: #ffd23f;
+  white-space: nowrap;
+}
+.vs-mark {
+  position: relative;
+  font-size: min(64px, 10vw);
+  font-weight: 900;
+  font-style: italic;
+  color: #ffd23f;
+  text-shadow: 0 4px 0 #7a4a00, 0 0 24px rgba(255, 190, 40, 0.8);
+  animation: vs-mark 0.5s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+@keyframes vs-mark {
+  0% { transform: scale(3) rotate(-12deg); opacity: 0; }
+  100% { transform: scale(1) rotate(0); opacity: 1; }
+}
+.vs-mini {
+  font-style: italic;
+  font-weight: 900;
+  font-size: min(18px, 2.6vw);
+  color: #ffd23f;
+}
+
+/* ---------- ボタンの押し心地：押した瞬間に少し縮んで明るく光る（どのボタンもそろえる） ---------- */
+.btn,
+.m-btn,
+.m-icon,
+.m-plate,
+.stage-card,
+.char-card,
+.team-chip,
+.seg button,
+.tabs button {
+  transition: transform 0.08s ease-out, filter 0.08s ease-out, box-shadow 0.15s ease-out;
+  -webkit-tap-highlight-color: transparent;
+}
+.btn:active,
+.m-btn:active,
+.m-plate:active,
+.stage-card:active,
+.char-card:active,
+.team-chip:active,
+.seg button:active,
+.tabs button:active {
+  transform: scale(0.95);
+  filter: brightness(1.18);
+  box-shadow: 0 0 0 3px rgba(255, 210, 63, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+}
+.m-icon:active {
+  transform: scale(0.9);
+  filter: brightness(1.2);
+}
+
+/* ---------- タイトル画面：ロゴが弾んで出てきて、ゆっくり浮かぶ。キャラたちが下から並んで出てくる ---------- */
+.title-screen .logo-img {
+  animation: logo-drop 0.9s cubic-bezier(0.2, 1.5, 0.4, 1) both, logo-float 3.2s ease-in-out 0.9s infinite;
+  position: relative;
+  z-index: 2;
+}
+@keyframes logo-drop {
+  0% { transform: translateY(-60vh) scale(0.6) rotate(-8deg); opacity: 0; }
+  60% { transform: translateY(2vh) scale(1.06) rotate(2deg); opacity: 1; }
+  100% { transform: translateY(0) scale(1) rotate(0); }
+}
+@keyframes logo-float {
+  0%, 100% { transform: translateY(0) rotate(0); }
+  50% { transform: translateY(-6px) rotate(-1deg); }
+}
+.title-screen .field,
+.title-screen #go,
+.title-screen .install-tip {
+  position: relative;
+  z-index: 2;
+  animation: title-fade 0.5s ease-out 0.5s both;
+}
+@keyframes title-fade {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.title-screen {
+  justify-content: flex-start;
+  padding-top: calc(3vh + var(--safe-t, 0px));
+  padding-bottom: 30vh;
+}
+.title-screen .logo-img {
+  max-height: 30vh;
+}
+.title-lineup {
+  position: absolute;
+  left: 50%;
+  bottom: calc(1vh + var(--safe-b, 0px));
+  width: min(1100px, 100vw);
+  max-height: 27vh;
+  object-fit: contain;
+  object-position: bottom;
+  transform: translateX(-50%);
+  z-index: 1;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0.95;
+  filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.5));
+  animation: lineup-in 0.7s cubic-bezier(0.2, 1.3, 0.4, 1) both;
+}
+@keyframes lineup-in {
+  from { transform: translate(-50%, 40vh); opacity: 0; }
+  to { transform: translate(-50%, 0); opacity: 0.95; }
+}
+
+/* ---------- 撃墜ハイライト（試合のあとのリプレイ） ---------- */
+.replay-ui {
+  position: absolute;
+  inset: 0;
+  z-index: 35;
+  animation: title-fade 0.3s ease-out both;
+}
+.replay-ui.out {
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+.rp-bars b {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 9vh;
+  background: #000;
+}
+.rp-bars b:first-child {
+  top: 0;
+}
+.rp-bars b:last-child {
+  bottom: 0;
+}
+.rp-badge {
+  position: absolute;
+  z-index: 1;
+  top: calc(1.5vh + var(--safe-t, 0px));
+  left: calc(16px + var(--safe-l, 0px));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 900;
+  font-size: 18px;
+  letter-spacing: 3px;
+  color: #ffd23f;
+  text-shadow: 0 2px 0 #3a1d00;
+}
+.rp-badge i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ff3b3b;
+  animation: blink 1s infinite;
+}
+.rp-badge small {
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: #fff;
+}
+.rp-skip {
+  position: absolute;
+  z-index: 1;
+  right: calc(16px + var(--safe-r, 0px));
+  bottom: calc(2vh + var(--safe-b, 0px));
+  font-size: 12px;
+  color: #c9d4e8;
+}

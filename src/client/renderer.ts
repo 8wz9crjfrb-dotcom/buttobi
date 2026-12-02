@@ -527,8 +527,8 @@ export class GameRenderer {
   }
 
   /** 表示しているキャラにアクションをさせる（タップしたとき） */
-  previewAction(): void {
-    this.preview?.model?.playAction();
+  previewAction(change = true): void {
+    this.preview?.model?.playAction(change);
   }
 
   /** キャラ選択画面：指でなぞってキャラを回す */
@@ -629,6 +629,66 @@ export class GameRenderer {
     const url = c.toDataURL('image/png');
     this.portraits.set(key, url);
     return url;
+  }
+
+  private lineupUrl = '';
+  /** タイトル画面：キャラたちが決めポーズで横に並んだ絵（1回だけ描いて使い回す） */
+  lineup(charIds: string[]): string {
+    if (this.lineupUrl) return this.lineupUrl;
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x556070, 1.9));
+    const keyL = new THREE.DirectionalLight(0xffffff, 2.2);
+    keyL.position.set(-2, 4, 6);
+    scene.add(keyL);
+    const models: FighterModel[] = [];
+    const n = charIds.length;
+    const gap = 1.15;
+    charIds.forEach((id, i) => {
+      const def = getCharacter(id);
+      const model = new FighterModel(def, getCostume(undefined, id), 0xffffff);
+      model.showMarker = false;
+      model.previewTurn = 0;
+      model.setVictory(true);
+      // まん中ほど手前、はしほど奥（ゆるい弧に並べる）
+      const u = i - (n - 1) / 2;
+      scene.add(model.root);
+      const fake: ViewFighter = {
+        slot: 0, x: u * gap, y: 0, facing: u < 0 ? 1 : -1, state: 'idle', stateTime: 0, move: null, moveFrame: 0,
+        damage: 0, stocks: 0, invuln: false, shield: 1, charge: 0, kos: 0, falls: 0, out: false, poison: false, fx: 0,
+      };
+      // キャラごとに少しずらした時間で、決めポーズの違う瞬間を描く（何回か進めてポーズに入らせる）
+      for (let k = 0; k < 40; k++) model.update(fake, def, 0.6 + i * 0.37 + k / 60, 1 / 60);
+      // まん中ほど手前、はしほど奥（ゆるい弧に並べる）
+      model.root.position.z = -Math.abs(u) * 0.18;
+      models.push(model);
+    });
+    const W = 1200;
+    const H = 230;
+    const cam = new THREE.PerspectiveCamera(16, W / H, 0.1, 100);
+    cam.position.set(0, 1.05, (n * gap + 0.6) / 2 / Math.tan((16 * Math.PI) / 360) / (W / H) + 1);
+    cam.lookAt(0, 1.02, 0);
+    const pr = this.renderer.getPixelRatio();
+    const size = this.renderer.getSize(new THREE.Vector2());
+    const prevClear = this.renderer.getClearAlpha();
+    // 画面より大きく描けないので、キャンバスの大きさに合わせて縮めて描く
+    const vw = Math.min(W, Math.floor(size.x));
+    const vh = Math.round((vw * H) / W);
+    this.renderer.setClearAlpha(0);
+    this.renderer.setViewport(0, 0, vw, vh);
+    this.renderer.setScissor(0, 0, vw, vh);
+    this.renderer.setScissorTest(true);
+    this.renderer.render(scene, cam);
+    const c = document.createElement('canvas');
+    c.width = vw * pr;
+    c.height = vh * pr;
+    const gl = this.renderer.domElement;
+    c.getContext('2d')!.drawImage(gl, 0, gl.height - vh * pr, vw * pr, vh * pr, 0, 0, vw * pr, vh * pr);
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, size.x, size.y);
+    this.renderer.setClearAlpha(prevClear);
+    for (const m of models) m.dispose();
+    this.lineupUrl = c.toDataURL('image/png');
+    return this.lineupUrl;
   }
 
   private bodies = new Map<string, string>();

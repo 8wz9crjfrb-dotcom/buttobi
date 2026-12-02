@@ -560,9 +560,9 @@ export class FighterModel {
   private actionKind = 0;
 
   /** タップされたときのアクション（決めポーズで跳ねる） */
-  playAction(): void {
-    // 3B はタップするたびに着替える
-    if (this.def.id === 'threeb') this.previewJob = ((this.previewJob ?? 0) + 1) % 3;
+  playAction(change = true): void {
+    // 3B はタップするたびに着替える（キャラを選んだときの決めポーズでは着替えない）
+    if (change && this.def.id === 'threeb') this.previewJob = ((this.previewJob ?? 0) + 1) % 3;
     this.actionT = 1.4;
     this.actionKind = (this.actionKind + 1) % 2;
   }

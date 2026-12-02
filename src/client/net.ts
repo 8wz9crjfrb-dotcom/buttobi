@@ -144,6 +144,8 @@ export class NetClient {
 
   /** 自分のフレンドコードの印（フレンドと一緒に戦った回数を数えるため。まだなければ空） */
   friendHash: () => string = () => '';
+  /** 自分の称号とカード背景（VS画面で相手に見せる） */
+  profileTag: () => { pt?: string; pb?: number } = () => ({});
 
   connect(baseUrl: string, code: string, create: boolean, name: string, charId: string, costume?: string, spectate = false): void {
     this.close();
@@ -162,7 +164,8 @@ export class NetClient {
     const rejoin = this.reconnecting && this.token ? { slot: this.slot, token: this.token } : undefined;
     ws.onopen = () => {
       const fh = this.friendHash();
-      this.send({ t: 'hello', v: PROTOCOL_VERSION, name: p.name, charId: p.charId, costume: p.costume, costumes: this.costumeMap, create: rejoin ? false : create, rejoin, spectate: p.spectate || undefined, ...(fh ? { fh } : {}) });
+      const tag = this.profileTag();
+      this.send({ t: 'hello', v: PROTOCOL_VERSION, name: p.name, charId: p.charId, costume: p.costume, costumes: this.costumeMap, create: rejoin ? false : create, rejoin, spectate: p.spectate || undefined, ...(fh ? { fh } : {}), ...(tag.pt ? { pt: tag.pt } : {}), ...(tag.pb ? { pb: tag.pb } : {}) });
       // 往復の時間（r）もサーバーに伝える（当たり判定の巻き戻しに使う）
       this.lastPong = performance.now();
       this.pingTimer = setInterval(() => {

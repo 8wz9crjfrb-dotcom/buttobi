@@ -108,6 +108,15 @@ interface Attachment {
   sid?: number;
 }
 
+/** 称号とカード背景（VS画面用）。長すぎる文字や、ありえない番号は受け取らない */
+function profileTag(msg: { pt?: unknown; pb?: unknown }): { pt?: string; pb?: number } {
+  const out: { pt?: string; pb?: number } = {};
+  if (typeof msg.pt === 'string' && msg.pt.length > 0 && msg.pt.length <= 24) out.pt = msg.pt.replace(/[\u0000-\u001f<>&"']/g, '').trim();
+  const b = Number(msg.pb);
+  if (Number.isInteger(b) && b > 0 && b < 1000) out.pb = b;
+  return out;
+}
+
 interface StoredHuman {
   slot: number;
   name: string;
@@ -125,6 +134,9 @@ interface StoredHuman {
   ready?: boolean;
   /** フレンドコードの印（コードそのものではない） */
   fh?: string;
+  /** プロフィールの称号とカード背景（VS画面用） */
+  pt?: string;
+  pb?: number;
 }
 
 interface StoredLobby {
@@ -402,7 +414,7 @@ export class Room extends DurableObject<Env> {
   private lobbyInfo(): LobbyInfo {
     const l = this.lobby!;
     const connected = this.connectedSlots();
-    const players: LobbyPlayer[] = l.humans.map((h) => ({ slot: h.slot, name: h.name, charId: h.charId, costume: h.costume, cpu: false, cpuLevel: 0, connected: connected.has(h.slot), team: h.team ?? h.slot % 2, ready: h.slot === l.hostSlot || !!h.ready, ...(h.fh ? { fh: h.fh } : {}) }));
+    const players: LobbyPlayer[] = l.humans.map((h) => ({ slot: h.slot, name: h.name, charId: h.charId, costume: h.costume, cpu: false, cpuLevel: 0, connected: connected.has(h.slot), team: h.team ?? h.slot % 2, ready: h.slot === l.hostSlot || !!h.ready, ...(h.fh ? { fh: h.fh } : {}), ...(h.pt ? { pt: h.pt } : {}), ...(h.pb ? { pb: h.pb } : {}) }));
     if (this.playing && this.setup) {
       for (const [slot, level] of this.cpuSlots) {
         if (players.some((p) => p.slot === slot)) continue;
@@ -560,7 +572,7 @@ export class Room extends DurableObject<Env> {
       while (l.humans.some((h) => h.slot === s)) s++;
       const charId = validChar(msg.charId) ? msg.charId : CHARACTERS[0].id;
       const token = makeToken();
-      l.humans.push({ slot: s, name: sanitizeName(msg.name), charId, costume: validCostume(charId, msg.costume), costumes: validCostumes(msg.costumes), token, goneAt: 0, ...(isFriendHash(msg.fh) ? { fh: msg.fh } : {}) });
+      l.humans.push({ slot: s, name: sanitizeName(msg.name), charId, costume: validCostume(charId, msg.costume), costumes: validCostumes(msg.costumes), token, goneAt: 0, ...(isFriendHash(msg.fh) ? { fh: msg.fh } : {}), ...profileTag(msg) });
       if (l.humans.length === 1 || !l.humans.some((h) => h.slot === l.hostSlot)) l.hostSlot = s;
       l.cpuCount = Math.min(l.cpuCount, MAX_PLAYERS - l.humans.length);
       ws.serializeAttachment({ slot: s, code: l.code });

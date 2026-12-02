@@ -47,6 +47,8 @@ export class Hud {
   private overtimeFrom: number | undefined;
   private respawnWaitF = 100;
   private revive: HTMLElement = document.createElement('div');
+  /** 試合開始に VS 画面を出す（ステージ名は VS 画面が消えてから出す） */
+  afterVs = false;
   /** 試合開始のステージ名の帯 */
   private stageTitle: HTMLElement = document.createElement('div');
 
@@ -455,7 +457,7 @@ export class Hud {
       this.revive.textContent = rv;
       this.revive.classList.toggle('hidden', !rv);
     }
-    this.stageTitle.classList.toggle('show', v.countdown > 45 && !v.ended && !!this.stageTitle.innerHTML);
+    this.stageTitle.classList.toggle('show', (this.afterVs ? v.countdown > 6 && v.countdown < 80 : v.countdown > 45) && !v.ended && !!this.stageTitle.innerHTML);
     let c = '';
     if (v.countdown > 0) c = v.countdown > 100 ? '3' : v.countdown > 50 ? '2' : '1';
     else if (v.frame < 210) c = 'GO!';

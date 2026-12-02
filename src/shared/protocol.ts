@@ -13,7 +13,7 @@ import {
 } from './types';
 import type { TourMatch } from './tournament';
 
-export const PROTOCOL_VERSION = 77;
+export const PROTOCOL_VERSION = 78;
 
 /** 勝敗予想：試合が始まってから予想できる時間（フレーム。カウントダウンを含む） */
 export const PREDICT_FRAMES = COUNTDOWN_FRAMES + 300;
@@ -58,6 +58,9 @@ export interface LobbyPlayer {
   ready?: boolean;
   /** フレンドコードの印（friendHash）。フレンドと一緒に戦った回数を数えるのに使う */
   fh?: string;
+  /** プロフィールの称号とカード背景（試合前のVS画面に出す） */
+  pt?: string;
+  pb?: number;
 }
 
 export interface LobbyInfo {
@@ -113,7 +116,7 @@ export interface TourInfo {
 /** 端末 → サーバー */
 export type ClientMsg =
   /** rejoin：通信が切れた後に、同じ枠に戻る（welcome で受け取った合言葉を使う） */
-  | { t: 'hello'; v: number; name: string; charId: string; create: boolean; costume?: string; costumes?: Record<string, string>; rejoin?: { slot: number; token: string }; spectate?: boolean; fh?: string }
+  | { t: 'hello'; v: number; name: string; charId: string; create: boolean; costume?: string; costumes?: Record<string, string>; rejoin?: { slot: number; token: string }; spectate?: boolean; fh?: string; pt?: string; pb?: number }
   | { t: 'char'; charId: string; costume?: string; costumes?: Record<string, string> }
   /** チーム戦のチームを変える（自分の枠。ホストは slot でCPUの枠も変えられる） */
   | { t: 'team'; team: number; slot?: number }
