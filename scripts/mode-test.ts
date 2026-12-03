@@ -132,22 +132,23 @@ function jabAt(sim: Sim) {
   check('100人組手：表示に倒した数が入る', sim.toView().horde === 10);
 }
 {
-  // 3人目の敵はしばらく出てこない。10人倒すたびに回復
+  // 敵はいつも1人ずつ（倒すと次の敵が順番に出てくる）。決めた人数を倒すたびに回復
   const enemies = [1, 2, 3].map((s) => P(s, CHARACTERS[s].id, 1, true));
   const sim = make([P(0, 'guard'), ...enemies], { mode: 'stock', stocks: 1, timeLimit: 0, horde: HORDE.size });
   sim.fighters[0].damage = 50;
-  check('100人組手：はじめは敵2人', sim.fighters.filter((f) => f.team === 1 && f.state !== 'dead').length === 2);
+  const onField = () => sim.fighters.filter((f) => f.team === 1 && f.state !== 'dead').length;
+  check('100人組手：はじめは敵1人', onField() === 1);
   let guard = 0;
-  while (sim.hordeDefeated < HORDE.thirdAt + 1 && guard++ < 40000) {
-    for (const f of sim.fighters) if (f.team === 1 && f.alive && f.state !== 'respawn') f.x = 100;
+  let most = 0;
+  const seen = new Set<number>();
+  while (sim.hordeDefeated < 40 && guard++ < 60000) {
+    for (const f of sim.fighters) if (f.team === 1 && f.alive && f.state !== 'respawn') { seen.add(f.slot); f.x = 100; }
     sim.step(new Map());
-    if (sim.hordeDefeated === HORDE.healEvery && sim.fighters[0].damage === 50 - HORDE.heal) {
-      /* 回復を確認 */
-    }
+    most = Math.max(most, onField());
   }
   check(`100人組手：${HORDE.healEvery}人倒すたびに回復`, sim.fighters[0].damage === 0, `${sim.fighters[0].damage}%`);
-  for (let i = 0; i < 200; i++) sim.step(new Map());
-  check(`100人組手：${HORDE.thirdAt}人倒すと敵が3人になる`, sim.fighters.filter((f) => f.team === 1 && f.state !== 'dead').length === 3);
+  check('100人組手：40人倒すまで、敵が同時に2人以上出ることはない', most === 1, `最大${most}人`);
+  check('100人組手：敵は順番に入れ替わる（同じキャラばかりにならない）', seen.size === 3, `出てきた敵 ${[...seen].join(',')}`);
 }
 {
   const enemies = [1, 2, 3].map((s) => P(s, CHARACTERS[s].id, 1, true));

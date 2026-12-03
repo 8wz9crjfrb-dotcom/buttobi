@@ -390,15 +390,13 @@ export const HORDE = {
   dmg: 0.15,
   dmgGrow: 0.002,
   /** 敵のふっとびやすさ・受けるダメージ（倍率） */
-  kb: 3.2,
-  taken: 2,
+  kb: 4,
+  taken: 2.5,
   respawn: 45,
   size: 100,
   /** この人数を倒すたびに自分のダメージが回復する */
   healEvery: 5,
   heal: 30,
-  /** 3人目の敵は、この人数を倒してから出てくる */
-  thirdAt: 50,
 };
 /** 体力制で、ふっとびの計算に使うダメージの上限 */
 const STAMINA_KB_CAP = 50;
@@ -635,8 +633,8 @@ export class Sim {
       // 100人組手の敵は倒されても次々に出てくる（残りの人数は hordeLeft で数える）
       if (setup.rules.horde && f.team !== 0) {
         f.stocks = 1;
-        // 3人目からの敵は、しばらく倒してから出てくる
-        if (i >= 3) {
+        // 敵は1人ずつ出てくる（2人目からは、前の敵が倒されたら順番に出る）
+        if (i >= 2) {
           f.state = 'dead';
           f.respawnTimer = 1;
         }
@@ -1559,9 +1557,12 @@ export class Sim {
   /** 100人組手で倒した敵の数 */
   hordeDefeated = 0;
 
-  /** 100人組手で、出番を待っている3人目の敵 */
+  /** 100人組手：今ステージに出ている敵（fighters の番号）。敵は1人ずつ、順番に出てくる */
+  hordeTurn = 1;
+
+  /** 100人組手で、出番を待っている敵（今の番ではない敵） */
   private hordeWaiting(f: Fighter): boolean {
-    return !!this.setup.rules.horde && f.team !== 0 && f.state === 'dead' && this.hordeDefeated < HORDE.thirdAt && this.fighters.indexOf(f) >= 3;
+    return !!this.setup.rules.horde && f.team !== 0 && f.state === 'dead' && this.fighters.indexOf(f) !== this.hordeTurn;
   }
 
   /** 体力制のHP */
@@ -4398,6 +4399,17 @@ export class Sim {
     if (rules.horde && f.team !== 0) {
       // 100人組手の敵：すぐ次の敵が出てくる。出す敵がもういなければ退場
       this.hordeDefeated++;
+      // 次の番の敵（退場していない敵）が、少し間をおいて出てくる
+      const n = this.fighters.length;
+      for (let k = 1; k < n; k++) {
+        const idx = ((this.fighters.indexOf(f) - 1 + k) % (n - 1)) + 1;
+        const nx = this.fighters[idx];
+        if (nx.team !== 0 && !nx.out) {
+          this.hordeTurn = idx;
+          nx.respawnTimer = HORDE.respawn;
+          break;
+        }
+      }
       f.respawnTimer = HORDE.respawn;
       if (this.hordeDefeated % HORDE.healEvery === 0) {
         // 区切りの人数を倒したら回復
