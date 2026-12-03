@@ -456,17 +456,33 @@ const run = (sim: Sim, frames: number, p0: (i: number) => InputState = () => N, 
   run(sim, 2, (i) => (i === 0 ? { mx: 0, my: 0, buttons: BTN_A } : N));
   const stole = sim.ball.holder === 0;
   check('奪う：奪われた人は約1.3秒「奪う」が使えない（奪った人は待ち時間なし）', stole && THROW.stolenCd === 78 && v.stealCd >= THROW.stolenCd - 3 && a.stealCd === 0, `奪われた人 ${v.stealCd}・奪った人 ${a.stealCd}`);
-  // 約1.1秒後に押しても奪えない（奪った人の「奪われない時間」は約1秒で切れている）
+  // 約1.1秒後に押しても奪えない（奪われた人は「奪う」が使えない・奪った人は約1.5秒奪われない）
   run(sim, 64);
   v.x = a.x + 0.8;
   v.facing = -1;
   run(sim, 2, (i) => (i === 0 ? N : N), (i) => (i === 0 ? { mx: 0, my: 0, buttons: BTN_A } : N));
   check('奪う：奪われてから約1.1秒では、まだ奪い返せない', sim.ball.holder === 0);
-  run(sim, 16);
+  run(sim, 30);
   v.x = a.x + 0.8;
   v.facing = -1;
   run(sim, 2, () => N, (i) => (i === 0 ? { mx: 0, my: 0, buttons: BTN_A } : N));
-  check('奪う：約1.3秒たてば奪い返せる', sim.ball.holder === 1, `持っている人 ${sim.ball.holder}`);
+  check('奪う：約1.5秒たてば奪い返せる', THROW.safe === 90 && sim.ball.holder === 1, `持っている人 ${sim.ball.holder}`);
+}
+// ---- 「奪う」：狙っている（投げるを押している）人からは、投げる向きの前からは奪えない。後ろからなら奪える
+for (const side of [1, -1]) {
+  const sim = make(2);
+  const [a, v] = sim.fighters;
+  v.x = 2;
+  sim.ball.x = 2;
+  run(sim, 20);
+  v.ballSafe = 0;
+  // v は右（+x）へ投げようと狙っている。a は v の右（前）か左（後ろ）にいて、v の方を向く
+  a.x = v.x + side * 0.9;
+  a.facing = side === 1 ? -1 : 1;
+  run(sim, 6, () => N, () => ({ mx: 0.8, my: 0.6, buttons: BTN_B }));
+  run(sim, 2, (i) => (i === 0 ? { mx: 0, my: 0, buttons: BTN_A } : N), () => ({ mx: 0.8, my: 0.6, buttons: BTN_B }));
+  if (side === 1) check('奪う：狙っている人からは、投げる向きの前からは奪えない', sim.ball.holder === 1, `持っている人 ${sim.ball.holder}`);
+  else check('奪う：狙っている人からも、後ろからなら奪える', sim.ball.holder === 0, `持っている人 ${sim.ball.holder}`);
 }
 // ---- アイテム：玉入れでは出ない（ルールで「あり」になっていても）
 {

@@ -3,7 +3,7 @@
 import { Rng } from './rng';
 import { THREEB_RULES, TRAINER } from './moves';
 import { BTN_A, BTN_B, BTN_JUMP, BTN_SHIELD, type AreaZone, type InputState } from './types';
-import { ballBaskets, type Fighter, type Sim } from './sim';
+import { ballAimBlocks, ballBaskets, type Fighter, type Sim } from './sim';
 import { ballStats, lenForSpeed, speedToHit, THROW } from './ballThrow';
 
 /** CPUが狙う相手（選手、または分身） */
@@ -24,6 +24,8 @@ interface Brain {
   hadBall?: boolean;
   /** 玉入れ：今回は2ポイントラインの外から投げる */
   farShot?: boolean;
+  /** 玉入れ：ボールを持った相手の近くにいる時間（すぐには奪わず、少し間をおく） */
+  nearHolder?: number;
 }
 
 export class CpuController {
@@ -509,7 +511,10 @@ export class CpuController {
       const mate = sim.fighters.find((o) => o !== f && o.alive && !o.out && sim.sameTeam(o, f));
       if (mate && Math.abs(mate.x - holder.x) < Math.abs(f.x - holder.x)) return walk(mine.cx - toMine * 1.8);
       const close = Math.abs(dx) < 1.4 && Math.abs(holder.y - f.y) < 1.6;
-      if (close && f.stealCd <= 0 && this.rng.chance(0.08 + lv * 0.03)) return { mx: 0, my: 0, buttons: BTN_A };
+      // 近づいてすぐには奪わない（人の反応くらいの間をおく。強いCPUほど短い）。狙っている相手の前からは奪えないので押さない
+      b.nearHolder = close ? (b.nearHolder ?? 0) + 1 : 0;
+      const react = 30 - lv * 2;
+      if (close && f.stealCd <= 0 && b.nearHolder >= react && !ballAimBlocks(holder, f) && this.rng.chance(0.03 + lv * 0.012)) return { mx: 0, my: 0, buttons: BTN_A };
       if (holder.y > f.y + 1.8 && Math.abs(dx) < 2.5 && f.grounded) return { mx: Math.sign(dx), my: 0, buttons: BTN_JUMP };
       return walk(holder.x);
     }

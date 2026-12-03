@@ -465,6 +465,13 @@ export const BALL = {
 };
 
 /** 玉入れのかご（0 = 赤チームが守る左、1 = 青チームが守る右）。床の端の上に、ポールで少し高く付ける */
+/** 玉入れ：ボールを持って狙っている人（h）を、f が投げる向きの前から奪おうとしている（奪えない） */
+export function ballAimBlocks(h: Fighter, f: Fighter): boolean {
+  if (!h.ballAiming) return false;
+  const dir = Math.abs(h.ballAimX) > 0.15 ? Math.sign(h.ballAimX) : h.facing;
+  return Math.sign(f.x - h.x) === dir;
+}
+
 export function ballBaskets(stage: StageDef): { x1: number; x2: number; y1: number; y2: number; cx: number }[] {
   const m = stage.main;
   // 口の幅は小さめ、高さは高め（真上から落とさないと入らない）。台の端の近くに置いて、かごどうしの距離を広く
@@ -1354,7 +1361,8 @@ export class Sim {
       // 相手の方を向いて、手の届く所にいるときだけ奪える
       const facing = h && (Math.sign(h.x - f.x) === f.facing || Math.abs(h.x - f.x) < 0.3);
       const near = h && h.team !== f.team && facing && Math.abs(h.x - f.x) <= reachX + h.hw && Math.abs(h.y + h.h / 2 - (f.y + f.h / 2)) <= THROW.stealY;
-      if (h && near && h.state !== 'shield' && h.ballSafe <= 0) {
+      // 狙っている（投げるを押している）間は、投げる向きの前からは奪えない（後ろからなら奪える）
+      if (h && near && h.state !== 'shield' && h.ballSafe <= 0 && !ballAimBlocks(h, f)) {
         b.holder = f.slot;
         b.last = f.slot;
         f.ballSafe = THROW.safe;
