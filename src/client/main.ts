@@ -42,7 +42,7 @@ import {
 import { GameRenderer } from './renderer';
 import { applyUiSettings, loadSettings, saveSettings, type Settings } from './settings';
 import { applyTouchLayout, currentButtonPositions } from './touchLayout';
-import { checkTitles, MOVED_TITLES, RENAMED_TITLES, gachaBadge, markGachaSeen, markRecordsSeen, recordsBadge, HORDE_CPU_LEVEL, HORDE_LEVEL_STEP, hordeReward, loadProgress, MISSION_BONUS, MISSION_REWARD, missionGoal, missionText, recordMatch, refreshMissions, saveProgress, TITLES, TITLE_GROUPS, type MatchStats } from './progress';
+import { checkTitles, MOVED_TITLES, RENAMED_TITLES, gachaBadge, markGachaSeen, markRecordsSeen, recordsBadge, HORDE_CPU_LEVEL, HORDE_LEVEL_ADD, HORDE_LEVEL_STEP, hordeReward, loadProgress, MISSION_BONUS, MISSION_REWARD, missionGoal, missionText, recordMatch, refreshMissions, saveProgress, TITLES, TITLE_GROUPS, type MatchStats } from './progress';
 import { claimLogin, recordBaseballWin, DUP_REFUND, GACHA_COST, LOGIN_REWARDS, loadWallet, PITY_LIMIT, pullGacha, recordWin, saveWallet, SSR_RATE, UR_PITY_LIMIT, UR_RATE, urAvailable, WIN_DAILY_CAP, testGrantAll, type PullResult } from './wallet';
 
 /** UR のカード・衣装ボタンの上に舞うキラキラの粒（中身は styles.css の .ur-sp） */
@@ -172,7 +172,7 @@ class LocalSession implements Session {
   /** CPUの強さ。100人組手の敵は、倒した数が増えるほど強くなる */
   private cpuLevel(base: number): number {
     if (!this.setup.rules.horde) return base;
-    return Math.min(9, base + Math.floor(this.sim.hordeDefeated / HORDE_LEVEL_STEP) * 2);
+    return Math.min(9, base + Math.floor(this.sim.hordeDefeated / HORDE_LEVEL_STEP) * HORDE_LEVEL_ADD);
   }
 
   /** 練習相手の操作（立ち止まる・歩く・ジャンプ・ガード） */
@@ -3880,7 +3880,7 @@ function showHowTo(): void {
          <div class="hp-card"><div class="hp-h"><b>賞金首</b></div><p>相手を撃墜すると1点、自分で落ちると1点減ります。点が一番多い人（2点以上）は頭の上に賞金袋が出る「賞金首」になり、倒すと3点もらえます。時間切れのときに点が一番多い人の勝ち。何人でも遊べ、チーム戦にもできます。</p></div>
          <div class="hp-card"><div class="hp-h"><b>コイン集め</b></div><p>ステージにコインが降ってくるので、触れて拾います（大きいコインは5枚分）。攻撃を受けるとダメージに合わせてコインを落とし（1回に最大5枚）、撃墜されると持っているコインの半分がステージの中央にばらまかれます。時間切れのときに一番多く持っている人の勝ち。何人でも遊べ、チーム戦にもできます。</p></div>
          <div class="hp-card"><div class="hp-h"><b>玉入れ</b></div><p>赤と青の2チームに分かれ（タップで選べます）、ボールを相手チームのかご（赤は右、青は左）に上から投げ入れると1点。床の「2点」の線より遠くから入れると2点です。先取点（3・5・7点）か、時間切れで点の多いチームの勝ち（同点なら1点入るまで最長60秒の延長、入らなければ引き分け）。攻撃・必殺技はできず、アイテムも出ません。<br/><b>拾う：</b>ボールに触れると拾います。<br/><b>投げる（B）：</b>押したまま引っ張って狙い、離すと投げます（薄い線が道筋）。引っ張らずに単押しすると、後ろにいる味方へパス。かごのふちに当たるとはね返ります。<br/><b>奪う（A）：</b>ボールを持っている相手の近くで、相手の方を向いて押すと奪えます。空振りすると少しの間使えず、奪われた人は約1.3秒使えません。<br/><b>奪われないとき：</b>「構える（ガード）」の間／拾った・奪った直後の約1.5秒／「投げる」で狙っている間は、投げる向きの前からは奪われません（後ろからは奪われます）。<br/><b>その他：</b>点を入れたチームと、投げて場外に出したチームは、次に出てくるボールを約1秒さわれません。キャラごとに投げる力・足の速さ・奪う力・ジャンプ力がちがいます。</p></div>
-         <div class="hp-card"><div class="hp-h"><b>100人組手</b></div><p>1機だけで、次々に出てくる敵を100人倒すとクリア。10人倒すごとに少し回復し、30人倒すと敵が3人に増えます。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>100人組手</b></div><p>1機だけで、次々に出てくる敵を100人倒すとクリア。5人倒すごとに少し回復し（ダメージ-30%）、50人倒すと敵が3人に増えます。25人倒すごとに敵が少し強くなります。</p></div>
        </div>
        <div class="hp-grid" data-pane="other">
          <div class="hp-card"><div class="hp-h"><b>アイテム・ステージギミック</b></div><p>ルールで「あり」にすると、アイテムが落ちてきて、触れると使えます。落ちているアイテムの上に効果が書いてあり、効果中は自分の枠の上にしるしが出ます。${ITEM_NAMES.map((n, i) => `<br/>・${n}：${ITEM_INFO[i].effect.replace('！', '')}`).join('')}<br/>ギミックはキャラ別ステージごとに違う仕掛け（強風・レーザー・スクーターなど）で、来る前に予告が出ます。</p></div>

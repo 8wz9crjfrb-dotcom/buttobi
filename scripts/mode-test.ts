@@ -145,9 +145,9 @@ function jabAt(sim: Sim) {
       /* 回復を確認 */
     }
   }
-  check('100人組手：10人倒すたびに回復', sim.fighters[0].damage === 0, `${sim.fighters[0].damage}%`);
+  check(`100人組手：${HORDE.healEvery}人倒すたびに回復`, sim.fighters[0].damage === 0, `${sim.fighters[0].damage}%`);
   for (let i = 0; i < 200; i++) sim.step(new Map());
-  check('100人組手：30人倒すと敵が3人になる', sim.fighters.filter((f) => f.team === 1 && f.state !== 'dead').length === 3);
+  check(`100人組手：${HORDE.thirdAt}人倒すと敵が3人になる`, sim.fighters.filter((f) => f.team === 1 && f.state !== 'dead').length === 3);
 }
 {
   const enemies = [1, 2, 3].map((s) => P(s, CHARACTERS[s].id, 1, true));

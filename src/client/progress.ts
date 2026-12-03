@@ -96,6 +96,8 @@ export function markRecordsSeen(p: Progress): void {
 /** 敵のCPUの強さ（はじめ）と、何人倒すごとに強くなるか */
 export const HORDE_CPU_LEVEL = 2;
 export const HORDE_LEVEL_STEP = 25;
+/** 区切りごとに上がる強さ（2 → 3 → 4 → 5） */
+export const HORDE_LEVEL_ADD = 1;
 /** 100人組手のコイン：10人ごとに5コイン、全員倒すと100コイン追加 */
 export function hordeReward(kos: number, total: number): number {
   return Math.floor(kos / 10) * 5 + (kos >= total ? 100 : 0);

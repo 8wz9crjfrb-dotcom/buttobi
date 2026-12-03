@@ -386,17 +386,19 @@ export function moveTiming(md: MoveDef, f: Fighter): { s: number; a: number; e: 
 
 /** 100人組手：敵の攻撃力（倒した数で少しずつ上がる）・敵のふっとびやすさ・敵が受けるダメージの倍率・次の敵が出るまでのフレーム */
 export const HORDE = {
-  dmg: 0.25,
-  dmgGrow: 0.004,
-  kb: 2.2,
+  /** 敵の攻撃の強さ（倍率）と、1人倒すごとに上がる分 */
+  dmg: 0.15,
+  dmgGrow: 0.002,
+  /** 敵のふっとびやすさ・受けるダメージ（倍率） */
+  kb: 3.2,
   taken: 2,
   respawn: 45,
   size: 100,
   /** この人数を倒すたびに自分のダメージが回復する */
-  healEvery: 10,
+  healEvery: 5,
   heal: 30,
   /** 3人目の敵は、この人数を倒してから出てくる */
-  thirdAt: 30,
+  thirdAt: 50,
 };
 /** 体力制で、ふっとびの計算に使うダメージの上限 */
 const STAMINA_KB_CAP = 50;
