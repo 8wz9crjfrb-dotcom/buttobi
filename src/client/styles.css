@@ -8097,3 +8097,354 @@ body.bb-flying #pause-btn {
     line-height: 1.55;
   }
 }
+
+/* ---------- ゲームらしい動き ---------- */
+/* 結果画面：下の順位から1行ずつ滑り込み、最後に1位が弾んで出る（1位の行には光の筋が1回通る） */
+.results-screen .res-row {
+  position: relative;
+  animation: res-in 0.42s cubic-bezier(0.2, 1.2, 0.4, 1) backwards;
+  animation-delay: calc(0.15s + var(--d, 0) * 0.14s);
+}
+.results-screen .res-row.first {
+  animation-name: res-first;
+  animation-duration: 0.6s;
+}
+.results-screen .res-row.first::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(110deg, transparent 38%, rgba(255, 236, 150, 0.75) 50%, transparent 62%) no-repeat;
+  background-size: 250% 100%;
+  background-position: 160% 0;
+  animation: res-shine 0.9s ease-in-out both;
+  animation-delay: calc(0.6s + var(--d, 0) * 0.14s);
+}
+@keyframes res-in {
+  from {
+    opacity: 0;
+    transform: translateX(-44px);
+  }
+}
+@keyframes res-first {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  75% {
+    transform: scale(0.97);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes res-shine {
+  to {
+    background-position: -60% 0;
+  }
+}
+
+/* コイン：画面の真ん中から財布の表示へ飛んでいき、数字が数えるように増える */
+.coin-fly {
+  position: fixed;
+  z-index: 60;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  pointer-events: none;
+  animation: coin-fly 0.6s cubic-bezier(0.55, 0, 0.85, 0.6) both;
+}
+@keyframes coin-fly {
+  0% {
+    opacity: 0;
+    transform: translate(var(--dx), var(--dy)) scale(1.5);
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.9;
+    transform: translate(0, 0) scale(0.7);
+  }
+}
+.coin-badge.gain {
+  animation: coin-gain 0.45s ease-out;
+}
+@keyframes coin-gain {
+  40% {
+    transform: scale(1.18);
+    box-shadow: inset 0 0 0 1px rgba(255, 210, 63, 0.9), 0 0 14px rgba(255, 210, 63, 0.8);
+  }
+}
+
+/* ミッション：バーは前に見たところから伸び、達成したらハンコをドンと押す */
+.mission {
+  position: relative;
+}
+.mission .bar div.grow {
+  animation: m-grow 0.7s ease-out 0.25s backwards;
+}
+@keyframes m-grow {
+  from {
+    width: var(--from);
+  }
+}
+.m-stamp {
+  position: absolute;
+  bottom: 6px;
+  right: 8px;
+  padding: 2px 8px;
+  border: 3px solid #ff4d5e;
+  border-radius: 8px;
+  color: #ff4d5e;
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  transform: rotate(-12deg);
+  background: rgba(20, 12, 20, 0.55);
+  pointer-events: none;
+}
+.m-stamp.new {
+  animation: m-stamp 0.5s cubic-bezier(0.3, 1.4, 0.5, 1) 0.85s backwards;
+}
+.mission.stamped {
+  animation: m-shake 0.3s ease-out 1.05s;
+}
+@keyframes m-stamp {
+  0% {
+    opacity: 0;
+    transform: rotate(-12deg) scale(2.6);
+  }
+  60% {
+    opacity: 1;
+    transform: rotate(-12deg) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: rotate(-12deg) scale(1);
+  }
+}
+@keyframes m-shake {
+  25% {
+    transform: translate(-2px, 1px);
+  }
+  50% {
+    transform: translate(2px, -1px);
+  }
+  75% {
+    transform: translate(-1px, 0);
+  }
+}
+
+/* メニューの大きいボタン：数秒に1回、光の筋が斜めに通る（ボタンごとに少しずらす） */
+.m-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(115deg, transparent 40%, rgba(255, 255, 255, 0.28) 50%, transparent 60%) no-repeat;
+  background-size: 250% 100%;
+  background-position: 160% 0;
+  animation: m-shine 6s ease-in-out infinite;
+}
+.m-btn:nth-of-type(2)::after {
+  animation-delay: 0.25s;
+}
+.m-btn:nth-of-type(3)::after {
+  animation-delay: 0.5s;
+}
+.m-btn:nth-of-type(4)::after {
+  animation-delay: 0.75s;
+}
+.m-btn:nth-of-type(5)::after {
+  animation-delay: 1s;
+}
+.m-btn.off::after {
+  content: none;
+}
+@keyframes m-shine {
+  0% {
+    background-position: 160% 0;
+  }
+  14%,
+  100% {
+    background-position: -60% 0;
+  }
+}
+
+/* 画面に入ったとき：中身を上から順に、少しずつ時間差でふわっと出す。
+   :where で強さを0にして、もともと動きのある部品（光るボタンなど）はそちらを優先する */
+:where(.screen.enter-fwd, .screen.enter-back) :where(.screen-body, .rise) > * {
+  animation: rise-in 0.32s ease-out backwards;
+}
+:where(.screen.enter-fwd, .screen.enter-back) :where(.screen-body, .rise) > :nth-child(2) {
+  animation-delay: 0.035s;
+}
+:where(.screen.enter-fwd, .screen.enter-back) :where(.screen-body, .rise) > :nth-child(3) {
+  animation-delay: 0.07s;
+}
+:where(.screen.enter-fwd, .screen.enter-back) :where(.screen-body, .rise) > :nth-child(4) {
+  animation-delay: 0.105s;
+}
+:where(.screen.enter-fwd, .screen.enter-back) :where(.screen-body, .rise) > :nth-child(5) {
+  animation-delay: 0.14s;
+}
+:where(.screen.enter-fwd, .screen.enter-back) :where(.screen-body, .rise) > :nth-child(6) {
+  animation-delay: 0.175s;
+}
+:where(.screen.enter-fwd, .screen.enter-back) :where(.screen-body, .rise) > :nth-child(n + 7) {
+  animation-delay: 0.21s;
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+/* 対戦中：自分が撃墜したら、自分の枠の上に「撃墜！」が跳ね、点数（タイム制）が弾む */
+.ko-plus {
+  position: absolute;
+  top: -22px;
+  right: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #ffd23f;
+  color: #2a1d00;
+  font-size: 11px;
+  font-weight: 900;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: ko-plus 1.1s ease-out both;
+}
+@keyframes ko-plus {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.4);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(0) scale(1.25);
+  }
+  35% {
+    transform: scale(1);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+}
+.hud-p .stk.pop {
+  animation: stk-pop 0.5s ease-out;
+}
+@keyframes stk-pop {
+  30% {
+    transform: scale(1.9);
+    color: #ffd23f;
+  }
+}
+
+/* 称号を手に入れた：上から帯が降りてきて、キラッと光ってから上に戻る */
+.title-banner {
+  position: absolute;
+  top: calc(10px + var(--safe-t));
+  left: 50%;
+  z-index: 55;
+  min-width: min(360px, 80vw);
+  max-width: 92vw;
+  padding: 8px 22px 10px;
+  border-radius: 14px;
+  text-align: center;
+  color: #2a1d00;
+  background: linear-gradient(180deg, #ffe680, #ffc42e);
+  box-shadow: 0 0 0 2px #fff6c8, 0 8px 24px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  overflow: hidden;
+  animation: tb-drop 3.4s ease-in-out both;
+}
+.title-banner small {
+  display: block;
+  font-size: 11px;
+  font-weight: 800;
+  opacity: 0.8;
+}
+.title-banner b {
+  display: block;
+  font-size: 18px;
+  font-weight: 900;
+}
+.title-banner::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 38%, rgba(255, 255, 255, 0.9) 50%, transparent 62%) no-repeat;
+  background-size: 250% 100%;
+  background-position: 160% 0;
+  animation: res-shine 0.8s ease-in-out 0.55s both;
+}
+@keyframes tb-drop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -120%);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(-50%, 8%);
+  }
+  18% {
+    transform: translate(-50%, 0);
+  }
+  86% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -120%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .results-screen .res-row,
+  .results-screen .res-row.first::after,
+  .coin-fly,
+  .coin-badge.gain,
+  .mission .bar div.grow,
+  .m-stamp.new,
+  .mission.stamped,
+  .m-btn::after,
+  .ko-plus,
+  .hud-p .stk.pop,
+  .title-banner::after {
+    animation: none !important;
+  }
+  .m-btn::after {
+    content: none;
+  }
+  :where(.screen.enter-fwd, .screen.enter-back) :where(.screen-body, .rise) > * {
+    animation: none;
+  }
+  .title-banner {
+    animation: tb-fade 3.4s linear both;
+    transform: translateX(-50%);
+  }
+  @keyframes tb-fade {
+    0%,
+    100% {
+      opacity: 0;
+    }
+    8%,
+    90% {
+      opacity: 1;
+    }
+  }
+}

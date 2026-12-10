@@ -86,7 +86,80 @@ function countTally(view: ViewState, events: GameEvent[], mySlot: number | null)
   for (const e of events) if (e.k === 'item' && e.s === mySlot) tally.items++;
 }
 applyTouchLayout(settings);
-const coinBadge = () => `<div class="coin-badge" title="着せ替えガチャ（準備中）で使えます"><span class="coin-icon"></span>${wallet.coins.toLocaleString()}</div>`;
+const coinBadge = () => `<div class="coin-badge" title="着せ替えガチャ（準備中）で使えます"><span class="coin-icon"></span><span class="cb-n">${wallet.coins.toLocaleString()}</span></div>`;
+/** 動きを減らす設定の端末か */
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** 数字を数えるように増やす（動きを減らす設定なら、すぐに最後の数にする） */
+function countUp(el: HTMLElement, from: number, to: number, delayMs = 0, ms = 700, done?: () => void): void {
+  if (reduceMotion() || from >= to) {
+    el.textContent = to.toLocaleString();
+    done?.();
+    return;
+  }
+  el.textContent = from.toLocaleString();
+  const start = performance.now() + delayMs;
+  const tick = (now: number) => {
+    if (!el.isConnected) return;
+    const t = Math.min(1, Math.max(0, (now - start) / ms));
+    el.textContent = Math.round(from + (to - from) * (1 - (1 - t) ** 3)).toLocaleString();
+    if (t < 1) requestAnimationFrame(tick);
+    else done?.();
+  };
+  requestAnimationFrame(tick);
+}
+/** 画面の真ん中あたりから、コインが財布の表示へ飛んでいく */
+function flyCoins(target: HTMLElement, n = 5): void {
+  if (reduceMotion()) return;
+  const r = (target.querySelector('.coin-icon') ?? target).getBoundingClientRect();
+  if (!r.width) return;
+  for (let i = 0; i < n; i++) {
+    const c = document.createElement('span');
+    c.className = 'coin-icon coin-fly';
+    c.style.left = `${r.left + r.width / 2 - 9}px`;
+    c.style.top = `${r.top + r.height / 2 - 9}px`;
+    c.style.setProperty('--dx', `${innerWidth / 2 - r.left + (Math.random() - 0.5) * 140}px`);
+    c.style.setProperty('--dy', `${innerHeight / 2 - r.top + (Math.random() - 0.5) * 90}px`);
+    c.style.animationDelay = `${i * 70}ms`;
+    document.body.appendChild(c);
+    c.addEventListener('animationend', () => c.remove());
+    setTimeout(() => c.remove(), 2000);
+  }
+}
+/** 前にコインの表示で見せていた枚数。増えていたら、次にコインの表示が出たときに飛ばして数える */
+let badgeCoins = wallet.coins;
+function playCoinBadges(root: HTMLElement): void {
+  const badges = [...root.querySelectorAll<HTMLElement>('.coin-badge')];
+  if (!badges.length) return;
+  // ログインボーナスの知らせが出ている間は、前の枚数のまま待つ（受け取ったときに動かす）
+  if (root.querySelector('.lb-pop')) {
+    for (const n of root.querySelectorAll<HTMLElement>('.coin-badge .cb-n')) n.textContent = badgeCoins.toLocaleString();
+    return;
+  }
+  const from = badgeCoins;
+  badgeCoins = wallet.coins;
+  if (wallet.coins <= from) return;
+  for (const b of badges) {
+    const n = b.querySelector<HTMLElement>('.cb-n');
+    if (!n) continue;
+    flyCoins(b);
+    countUp(n, from, wallet.coins, 380, 700, () => {
+      b.classList.remove('gain');
+      void b.offsetWidth;
+      b.classList.add('gain');
+    });
+  }
+}
+/** 称号を手に入れた：上から帯が降りてくる */
+function showTitleBanner(titles: { name: string; coins: number }[], delayMs = 0): void {
+  if (!titles.length) return;
+  setTimeout(() => {
+    const el = document.createElement('div');
+    el.className = 'title-banner';
+    el.innerHTML = `<small>称号を手に入れた！</small><b>${titles.map((t) => `「${esc(t.name)}」`).join(' ')}</b><small>+${titles.reduce((a, t) => a + t.coins, 0)} コイン</small>`;
+    toastEl.parentElement!.appendChild(el);
+    setTimeout(() => el.remove(), 3600);
+  }, delayMs);
+}
 applyUiSettings(settings);
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -1161,6 +1234,7 @@ function showScreen(html: string, cls = '', bind?: (root: HTMLElement) => void):
     if ((e.target as HTMLElement).closest('button')) sfx.click();
   });
   bind?.(el);
+  playCoinBadges(el);
   return el;
 }
 
@@ -2667,7 +2741,7 @@ function showMenu(sub: 'solo' | 'multi' | null = null): void {
         saveProgress(progress);
         saveWallet(wallet);
         root.querySelector('.coin-badge')!.outerHTML = coinBadge();
-        toast(newTitles.map((t) => `称号「${t.name}」を手に入れた！ +${t.coins}`).join(' / '), 4000);
+        showTitleBanner(newTitles, 300);
       }
       if (bonus) {
         saveWallet(wallet);
@@ -2713,6 +2787,7 @@ function showLoginBonus(root: HTMLElement, day: number, amount: number): void {
   sfx.gacha(4);
   pop.querySelector('#lb-ok')!.addEventListener('click', () => {
     pop.remove();
+    playCoinBadges(root);
     // 受け取ったら、新キャラの登場映像（あれば）、なければ読んでいないお知らせをすぐ出す
     const debut = !debutShownOnce ? pendingDebut() : undefined;
     if (debut) {
@@ -3039,6 +3114,7 @@ function showHordeResults(setup: MatchSetup, view: ViewState | null): void {
   const best = !prev || kos > prev.kos || (kos === prev.kos && clear && frames < prev.frames);
   if (best) progress.hordeBest = { kos, frames, charId: setup.players[0].charId };
   const coins = hordeReward(kos, total);
+  const coinsBefore = wallet.coins;
   wallet.coins += coins;
   const got = recordMatch(progress, wallet, {
     charId: setup.players[0].charId,
@@ -3070,7 +3146,7 @@ function showHordeResults(setup: MatchSetup, view: ViewState | null): void {
        <div>時間 ${fmtTime(frames)}</div>
        ${best ? '<div class="new-best">自己ベスト更新！</div>' : `<div class="muted">自己ベスト：${pb.kos}人${pb.kos >= total ? `（${fmtTime(pb.frames)}）` : ''}</div>`}
      </div>
-     ${coins ? `<div class="reward"><span class="coin-icon"></span>+${coins} コイン<small>（所持 ${wallet.coins.toLocaleString()}）</small></div>` : ''}
+     ${coins ? `<div class="reward"><span class="coin-icon"></span>+${coins} コイン<small>（所持 <span class="res-coins">${wallet.coins.toLocaleString()}</span>）</small></div>` : ''}
      ${lines.length ? `<div class="reward-sub">${lines.map((l) => `<div>${rewardMark()}${l}</div>`).join('')}</div>` : ''}
      <div class="footer">
        <button class="btn" id="menu">メニューへ</button>
@@ -3080,6 +3156,9 @@ function showHordeResults(setup: MatchSetup, view: ViewState | null): void {
     (root) => {
       root.querySelector('#menu')!.addEventListener('click', endToMenu);
       root.querySelector('#again')!.addEventListener('click', startHorde);
+      const rc = root.querySelector<HTMLElement>('.res-coins');
+      if (rc) countUp(rc, coinsBefore, wallet.coins, 500);
+      showTitleBanner(got.titles, 900);
     },
   );
 }
@@ -3647,6 +3726,9 @@ function updateAgainInfo(): void {
 
 function showResults(results: ResultEntry[], setup: MatchSetup, online: boolean): void {
   if (setup.rules.horde) return showHordeResults(setup, lastView);
+  const coinsBefore = wallet.coins;
+  // 下の順位から順に出す（1位が最後）
+  const order = [...results].sort((a, b) => b.rank - a.rank);
   void keepAwake(false);
   touchEl.classList.add('hidden');
   pauseBtn.classList.add('hidden');
@@ -3674,7 +3756,7 @@ function showResults(results: ResultEntry[], setup: MatchSetup, online: boolean)
       const p = setup.players.find((x) => x.slot === r.slot)!;
       const c = getCharacter(p.charId);
       const badges = (awards.get(r.slot) ?? []).map((a) => `<span class="award">${a}</span>`).join('');
-      return `<div class="res-row ${r.rank === 1 ? 'first' : ''}">
+      return `<div class="res-row ${r.rank === 1 ? 'first' : ''}" style="--d:${order.indexOf(r)}">
         <div class="rank">${r.rank}</div>
         <div><span style="color:${hex(playerColor(setup, p.slot))}">●</span> ${isTwoTeam(setup.rules.mode) ? `<small>${TEAM_NAMES[ballTeamOf(setup, p.slot)]}</small> ` : setup.rules.teams ? `<small>${TEAM_NAMES[(p.team ?? 0) % TEAM_NAMES.length]}</small> ` : ''}${esc(p.name)} <small style="color:var(--muted)">${c.name}</small>${badges ? `<div class="awards">${badges}</div>` : ''}</div>
         <div style="font-size:12px;color:var(--muted);text-align:right">${r.area !== undefined ? `<b class="res-area">エリア ${r.area}%</b><br/>` : ''}${r.goals !== undefined ? `<b class="res-area">ゴール ${r.goals}</b><br/>` : ''}${r.crown !== undefined ? `<b class="res-area">王冠 ${r.crown}秒</b><br/>` : ''}${r.gold !== undefined ? `<b class="res-area">金塊 ${r.gold}本</b><br/>` : ''}${r.bounty !== undefined ? `<b class="res-area">${r.bounty}点</b><br/>` : ''}${r.coins !== undefined ? `<b class="res-area">コイン ${r.coins}枚</b><br/>` : ''}撃墜 ${r.kos} / 落下 ${r.falls}<br/>与ダメ ${r.dealt ?? 0}%${r.throws ? `・投げ ${r.throws}` : ''}</div></div>`;
@@ -3698,6 +3780,7 @@ function showResults(results: ResultEntry[], setup: MatchSetup, online: boolean)
     }<small>（本日の勝利コイン ${r.today}/${WIN_DAILY_CAP}・所持 __COINS__・通算 ${r.total} 勝）</small></div>`;
   }
   // 戦績・ミッション・称号（自分が戦った試合だけ）
+  let gotTitles: { name: string; coins: number }[] = [];
   if (myResult) {
     const me = setup.players.find((p) => p.slot === mine)!;
     const stats: MatchStats = {
@@ -3714,6 +3797,7 @@ function showResults(results: ResultEntry[], setup: MatchSetup, online: boolean)
       mode: setup.rules.horde ? undefined : setup.rules.mode,
     };
     const got = recordMatch(progress, wallet, stats);
+    gotTitles = got.titles;
     saveProgress(progress);
     saveWallet(wallet);
     const lines = [
@@ -3725,7 +3809,7 @@ function showResults(results: ResultEntry[], setup: MatchSetup, online: boolean)
   }
   if (online) reward += predictLines(results, setup);
   // 所持コインは、勝利・ミッション・称号をすべて足したあとの数を出す
-  reward = reward.replace('__COINS__', wallet.coins.toLocaleString());
+  reward = reward.replace('__COINS__', `<span class="res-coins">${wallet.coins.toLocaleString()}</span>`);
   renderer.celebrate(win ? win.slot : null);
   music.play('menu');
   showScreen(
@@ -3747,6 +3831,11 @@ function showResults(results: ResultEntry[], setup: MatchSetup, online: boolean)
     'overlay results-screen',
     (root) => {
       root.querySelector('#menu')!.addEventListener('click', endToMenu);
+      // 所持コインは、順位がそろったあとに数えて増やす。称号は帯で知らせる
+      const rc = root.querySelector<HTMLElement>('.res-coins');
+      const landed = 600 + results.length * 140;
+      if (rc) countUp(rc, coinsBefore, wallet.coins, landed);
+      showTitleBanner(gotTitles, landed + 300);
       root.querySelector('#lobby')?.addEventListener('click', () => {
         startDemo();
         showLobby();
@@ -3854,14 +3943,14 @@ function showHowTo(): void {
     `<h2>遊び方</h2>
      ${ruleTabs(howToTab, [['basic', 'きほん'], ['ctrl', '操作'], ['modes', 'モード'], ['other', 'アイテム・ほか']])}
      <div class="help">
-       <div class="hp-grid" data-pane="basic">
+       <div class="hp-grid rise" data-pane="basic">
          <div class="hp-card"><div class="hp-h"><b>ルール</b></div><p>攻撃を当てると相手のダメージ%が増え、%が高いほど遠くへ飛びます。画面の外まで飛ばすと撃墜です。</p></div>
          <div class="hp-card"><div class="hp-h"><b>キャラごとの特性</b></div><p>各キャラには1つずつ特性があります（キャラ選択画面に表示されます）。</p></div>
          <div class="hp-card"><div class="hp-h"><b>崖</b></div><p>ステージの端に近づくと自動でつかまります。スティック上かジャンプで上がります。</p></div>
          <div class="hp-card"><div class="hp-h"><b>ギリギリで耐える</b></div><p>そこまで強くない攻撃なら、場外の線の手前でギリギリ踏んばって止まることがあります。止まったあとは自分で台へ戻りましょう。強い攻撃や、%がとても高いときはそのまま飛ばされます。</p></div>
          <div class="hp-card"><div class="hp-h"><b>ハメ防止</b></div><p>攻撃を受け続けて、ほとんど動けない状態（少しだけ動けてもすぐまた当てられる状態を含む）が約1.5秒続くと、すぐに動けるようになり、少しの間（約0.75秒）無敵になって抜け出せます。また、突撃する技・引き寄せる技・入れ替える技・連射しやすい技には、使ったあと少しの待ち時間があります（キャラ選択で技を長押しすると確認できます）。</p></div>
        </div>
-       <div class="hp-grid" data-pane="ctrl">
+       <div class="hp-grid rise" data-pane="ctrl">
          <div class="hp-card"><div class="hp-h"><span class="hp-btn stick"></span><b>移動</b></div><p>画面の左半分をなぞるとスティックが出ます。大きく倒すとダッシュ。上にはじくとジャンプ（設定で切替）、下にはじくと足場をすり抜けます。</p></div>
          <div class="hp-card"><div class="hp-h"><span class="hp-btn a">A</span><b>A（攻撃）</b></div><p>スティックの向き＋Aで技が変わります。横に素早くはじきながらAで強力なスマッシュ攻撃（Aを押し続けると溜め）。空中では空中攻撃。</p></div>
          <div class="hp-card"><div class="hp-h"><span class="hp-btn a">A</span><b>溜め攻撃</b></div><p>Aを押し続けると、弱攻撃のあと溜めに入り、離すと大きく殴ります（全キャラ共通。最大1.5秒、威力は最大1.75倍）。</p></div>
@@ -3871,7 +3960,7 @@ function showHowTo(): void {
          <div class="hp-card"><div class="hp-h"><span class="hp-btn g"></span><b>アピール</b></div><p>ガード中にスティックを上にはじくと、キャラごとの一言（SSR衣装なら特別なセリフ）。</p></div>
          <div class="hp-card"><div class="hp-h"><b>キーボード・ゲームパッド</b></div><p><b>キーボード：</b>矢印/WASD＝移動、J＝A、K＝B、スペース＝ジャンプ、L＝ガード、Esc＝メニュー。<b>ゲームパッド：</b>左＝A、右＝B、下・上＝ジャンプ、肩＝ガード。</p></div>
        </div>
-       <div class="hp-grid" data-pane="modes">
+       <div class="hp-grid rise" data-pane="modes">
          <div class="hp-card"><div class="hp-h"><b>チーム戦</b></div><p>CPU戦はルール画面、オンラインはルームの枠をタップしてチームを分けます。味方には攻撃も飛び道具も当たりません。</p></div>
          <div class="hp-card"><div class="hp-h"><b>体力制</b></div><p>%のかわりにHPで戦います。HPが0になるとその場で撃墜。ふっとびは小さめなので、HPを削り切るのが基本です。</p></div>
          <div class="hp-card"><div class="hp-h"><b>エリアバトル</b></div><p>エリアに自分（チーム）だけが立っている間ゲージが溜まり、先に満タンにするか、時間切れでゲージの多い人の勝ち。敵が1人でもエリアにいると止まります。味方が多いほど少し速く溜まります。ふっとばされても復活します。</p></div>
@@ -3882,7 +3971,7 @@ function showHowTo(): void {
          <div class="hp-card"><div class="hp-h"><b>玉入れ</b></div><p>赤と青の2チームに分かれ（タップで選べます）、ボールを相手チームのかご（赤は右、青は左）に上から投げ入れると1点。床の「2点」の線より遠くから入れると2点です。先取点（3・5・7点）か、時間切れで点の多いチームの勝ち（同点なら1点入るまで最長60秒の延長、入らなければ引き分け）。攻撃・必殺技はできず、アイテムも出ません。<br/><b>拾う：</b>ボールに触れると拾います。<br/><b>投げる（B）：</b>押したまま引っ張って狙い、離すと投げます（薄い線が道筋）。引っ張らずに単押しすると、後ろにいる味方へパス。かごのふちに当たるとはね返ります。<br/><b>奪う（A）：</b>ボールを持っている相手の近くで、相手の方を向いて押すと奪えます。空振りすると少しの間使えず、奪われた人は約1.3秒使えません。<br/><b>奪われないとき：</b>「構える（ガード）」の間／拾った・奪った直後の約1.5秒／「投げる」で狙っている間は、投げる向きの前からは奪われません（後ろからは奪われます）。<br/><b>その他：</b>点を入れたチームと、投げて場外に出したチームは、次に出てくるボールを約1秒さわれません。キャラごとに投げる力・足の速さ・奪う力・ジャンプ力がちがいます。</p></div>
          <div class="hp-card"><div class="hp-h"><b>100人組手</b></div><p>1機だけで、次々に出てくる敵を100人倒すとクリア。敵は1人ずつ出てきます。5人倒すごとに少し回復し（ダメージ-30%）、25人倒すごとに敵が少し強くなります。</p></div>
        </div>
-       <div class="hp-grid" data-pane="other">
+       <div class="hp-grid rise" data-pane="other">
          <div class="hp-card"><div class="hp-h"><b>アイテム・ステージギミック</b></div><p>ルールで「あり」にすると、アイテムが落ちてきて、触れると使えます。落ちているアイテムの上に効果が書いてあり、効果中は自分の枠の上にしるしが出ます。${ITEM_NAMES.map((n, i) => `<br/>・${n}：${ITEM_INFO[i].effect.replace('！', '')}`).join('')}<br/>ギミックはキャラ別ステージごとに違う仕掛け（強風・レーザー・スクーターなど）で、来る前に予告が出ます。</p></div>
          <div class="hp-card"><div class="hp-h"><b>クレジット</b></div><p>キャラクター・BGM・効果音はすべてこのゲームのプログラムで作っています。</p></div>
        </div>
@@ -4067,6 +4156,23 @@ function titleCard(t: (typeof TITLES)[number]): string {
   return `<div class="title-card ${have ? 'have' : ''}"><b>${have ? esc(t.name) : '？？？'}</b><div>${esc(t.cond)}</div><div class="muted"><span class="coin-icon"></span>${t.coins}</div></div>`;
 }
 
+/** ミッションの画面で前に見せた進み具合（その日の分だけ覚えておく） */
+const MISSION_SEEN_KEY = 'buttobi-mission-seen-v1';
+function loadMissionSeen(): Record<string, number> {
+  try {
+    return JSON.parse(localStorage.getItem(MISSION_SEEN_KEY) ?? '{}') as Record<string, number>;
+  } catch {
+    return {};
+  }
+}
+function saveMissionSeen(v: Record<string, number>): void {
+  try {
+    localStorage.setItem(MISSION_SEEN_KEY, JSON.stringify(v));
+  } catch {
+    /* 保存できなくても動きが毎回出るだけ */
+  }
+}
+
 function showRecords(tab: 'missions' | 'records' | 'titles'): void {
   refreshMissions(progress);
   // 赤い点：戦績・ミッション画面を開いたので消す
@@ -4075,15 +4181,25 @@ function showRecords(tab: 'missions' | 'records' | 'titles'): void {
   const day = progress.missions.day;
   let body = '';
   if (tab === 'missions') {
-    body = `<div class="missions">${progress.missions.list
-      .map((m) => {
+    // 前にこの画面で見せた進み具合から、バーを伸ばす。新しく達成したものにはハンコを押す
+    const seen = loadMissionSeen();
+    const nextSeen: Record<string, number> = {};
+    body = `<div class="missions rise">${progress.missions.list
+      .map((m, i) => {
         const goal = missionGoal(m.id);
-        return `<div class="mission ${m.done ? 'done' : ''}"><div class="mt">${esc(missionText(m.id, day))}</div>
-          <div class="bar"><div style="width:${Math.round((m.progress / goal) * 100)}%"></div></div>
-          <div class="mp">${m.progress} / ${goal}　${m.done ? '達成！' : `<span class="coin-icon"></span>${MISSION_REWARD}`}</div></div>`;
+        const key = `${day}:${i}:${m.id}`;
+        const before = Math.min(seen[key] ?? 0, m.progress);
+        nextSeen[key] = m.progress;
+        const pct = (n: number) => Math.round((Math.min(n, goal) / goal) * 100);
+        const grow = before < m.progress;
+        const stampNew = m.done && before < goal;
+        return `<div class="mission ${m.done ? 'done' : ''} ${stampNew ? 'stamped' : ''}"><div class="mt">${esc(missionText(m.id, day))}</div>
+          <div class="bar"><div class="${grow ? 'grow' : ''}" style="width:${pct(m.progress)}%;--from:${pct(before)}%"></div></div>
+          <div class="mp">${m.progress} / ${goal}　${m.done ? '達成！' : `<span class="coin-icon"></span>${MISSION_REWARD}`}</div>${m.done ? `<span class="m-stamp ${stampNew ? 'new' : ''}">達成</span>` : ''}</div>`;
       })
       .join('')}</div>
       <p class="muted">3つすべて達成すると、さらに <span class="coin-icon"></span>${MISSION_BONUS}（${progress.missions.bonus ? '受け取り済み' : '未達成'}）。ミッションは毎日入れ替わります。CPU戦・オンライン対戦で進みます（練習モードは対象外）。</p>`;
+    saveMissionSeen(nextSeen);
   } else if (tab === 'records') {
     const t = progress.totals;
     const hb = progress.hordeBest;

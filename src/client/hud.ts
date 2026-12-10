@@ -405,6 +405,20 @@ export class Hud {
     }
     for (const e of events) {
       if (e.k === 'ko') {
+        // 自分が撃墜した：自分の枠の上に「撃墜！」が跳ね、タイム制なら点数が弾む
+        const ap = e.a !== undefined && e.a !== e.s && e.a === this.mySlot ? this.panels.get(e.a) : undefined;
+        if (ap) {
+          const t = document.createElement('span');
+          t.className = 'ko-plus';
+          t.textContent = '撃墜！';
+          ap.root.appendChild(t);
+          setTimeout(() => t.remove(), 1200);
+          if (!this.stockMode) {
+            ap.stk.classList.remove('pop');
+            void ap.stk.offsetWidth;
+            ap.stk.classList.add('pop');
+          }
+        }
         // 撃墜された人の表示が割れる
         const p = this.panels.get(e.s);
         if (p) {
