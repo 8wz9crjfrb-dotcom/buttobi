@@ -158,14 +158,14 @@ function levelChip(): string {
 /** メニュー上の連勝（2連勝以上のとき） */
 function streakChipMenu(): string {
   const cur = progress.winStreak?.cur ?? 0;
-  return cur >= 2 ? `<div class="streak-chip small"><b>${cur}</b>連勝中</div>` : '';
+  return cur >= 2 ? `<div class="streak-chip small">${FLAME_SVG}<b>${cur}</b>連勝中</div>` : '';
 }
 /** 連勝の表示（2連勝以上）・止まった連勝 */
-function streakLine(r: { cur: number; ended: number }): string {
-  if (r.cur >= 2) return `<div class="streak-chip"><b>${r.cur}</b>連勝中！</div>`;
-  if (r.ended >= 2) return `<div class="streak-chip end">${r.ended}連勝でストップ</div>`;
-  return '';
+function streakLine(r: { cur: number }): string {
+  return r.cur >= 2 ? `<div class="streak-chip">${FLAME_SVG}<b>${r.cur}</b>連勝中！</div>` : '';
 }
+/** 連勝の炎（外側の赤・橙と、内側の黄色。ゆらめく） */
+const FLAME_SVG = `<svg class="flame" viewBox="0 0 24 32" aria-hidden="true"><path class="fo" d="M12 1c1 5 7 8 8 15 1 7-4 13-8 13S3 26 4 19c.6-4 3-6 4-9 1 3 2 4 3 4-1-5 0-9 1-13z"/><path class="fi" d="M12 14c.6 3 4 5 4 9 0 3-2 5-4 5s-4-2-4-5c0-2 1.4-3 2-5 .6 1.5 1.3 2 2 2-.4-2-.4-4 0-6z"/></svg>`;
 /** 結果画面のレベルの帯：経験値バー（はじめは試合の前のところ。playLevelBox で伸ばす） */
 function levelBox(g: XpGain, solo: boolean): string {
   const pct = g.from.lv >= LEVEL_MAX ? 100 : Math.round((g.from.xp / xpNeed(g.from.lv)) * 100);
@@ -4080,7 +4080,7 @@ function showHowTo(): void {
          <div class="hp-card"><div class="hp-h"><b>アイテム・ステージギミック</b></div><p>ルールで「あり」にすると、アイテムが落ちてきて、触れると使えます。落ちているアイテムの上に効果が書いてあり、効果中は自分の枠の上にしるしが出ます。${ITEM_NAMES.map((n, i) => `<br/>・${n}：${ITEM_INFO[i].effect.replace('！', '')}`).join('')}<br/>ギミックはキャラ別ステージごとに違う仕掛け（強風・レーザー・スクーターなど）で、来る前に予告が出ます。</p></div>
          <div class="hp-card"><div class="hp-h"><b>プレイヤーレベル</b></div><p>試合をすると経験値がたまり、レベルが上がるとコインがもらえます（10の倍数のレベルは多め）。オンライン対戦は勝ち・撃墜で多くたまり、ひとりで遊ぶ試合（CPU戦・100人組手・野球のCPU戦）はオンラインの${Math.round(SOLO_XP_RATE * 100)}%です。レベルが上がるほど、次のレベルまでに要る経験値が増えます。</p></div>
          <div class="hp-card"><div class="hp-h"><b>称号</b></div><p>ひとりで遊ぶ試合（CPU戦・野球のCPU戦）は、CPUの強さがすべて${TITLE_CPU_LEVEL}以上のときだけ、勝利・撃墜などの称号の記録に数えます。100人組手の試合は数えません（100人組手の称号は、倒した人数の自己ベストで決まります）。オンライン対戦はいつも数えます。デイリーミッションは、CPUの強さに関係なく進みます。</p></div>
-         <div class="hp-card"><div class="hp-h"><b>連勝・本日初勝利</b></div><p>続けて勝つと結果画面に連勝数が出ます（メニューにも出ます）。その日はじめて勝った試合は、勝利のコインがもう1回分もらえます（このぶんは1日の勝利コインの上限に数えません）。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>連勝・本日初勝利</b></div><p>2連勝以上すると、結果画面とメニューに炎のマークと連勝数が出ます。その日はじめて勝った試合は、勝利のコインがもう1回分もらえます（このぶんも1日の勝利コインの上限に数えます）。</p></div>
          <div class="hp-card"><div class="hp-h"><b>オンライン対戦</b></div><p>オンラインのルームは、プレイヤーが2人以上いないと始められません（CPUを足しても、プレイヤー1人では始められません）。ひとりで遊ぶときはCPU戦をどうぞ。</p></div>
          <div class="hp-card"><div class="hp-h"><b>クレジット</b></div><p>キャラクター・BGM・効果音はすべてこのゲームのプログラムで作っています。</p></div>
        </div>

@@ -51,7 +51,13 @@ check('ひとりで遊ぶ試合は経験値が少ない', solo < on && solo === 
   const a = recordWin(w, true, 0, d);
   const b = recordWin(w, true, 0, d);
   check('その日はじめての勝利は、勝利のコインがもう1回分', a.first === a.full && b.first === 0, `1回目+${a.first} 2回目+${b.first}`);
-  check('初勝利のぶんは1日の上限に数えない', a.today === a.base && w.coins === a.base + a.first + b.base, `今日${a.today}/${WIN_DAILY_CAP}`);
+  check('初勝利のぶんも1日の上限に数える', a.today === a.base + a.first && b.today === a.today + b.base && w.coins === a.base + a.first + b.base, `今日${b.today}/${WIN_DAILY_CAP}`);
+  // 上限の近くでは、初勝利のぶんも上限までしかもらえない
+  const near = wallet();
+  near.winDay = '2026-01-07';
+  near.winToday = WIN_DAILY_CAP - 40;
+  const n = recordWin(near, true, 0, new Date(2026, 0, 7, 12));
+  check('上限をこえるぶんの初勝利ボーナスはもらえない', n.base === 30 && n.first === 10 && n.today === WIN_DAILY_CAP, `勝利+${n.base} 初勝利+${n.first}`);
   const next = recordWin(w, false, 9, new Date(2026, 0, 6, 9));
   check('次の日はまたもらえる', next.first === next.full);
   const bw = wallet();

@@ -205,15 +205,19 @@ export function recordBaseballWin(w: Wallet, now = new Date()): { got: number; f
 }
 
 /**
- * その日の最初の勝利：勝利のコインをもう1回分（2倍に）。1日の上限には数えない。
+ * その日の最初の勝利：勝利のコインをもう1回分（2倍に）。1日の上限に数える（上限をこえるぶんはもらえない）。
  * もう受け取っていれば 0
  */
 export function firstWinBonus(w: Wallet, amount: number, now = new Date()): number {
   const today = dayKey(now);
   if (w.firstWinDay === today) return 0;
   w.firstWinDay = today;
-  w.coins += amount;
-  return amount;
+  const before = winCoinsToday(w, now);
+  const got = Math.max(0, Math.min(amount, WIN_DAILY_CAP - before));
+  w.winDay = today;
+  w.winToday = before + got;
+  w.coins += got;
+  return got;
 }
 
 /** 今日、勝利でもらったコイン（日付が変わっていたら0） */

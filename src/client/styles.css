@@ -8268,11 +8268,12 @@ body.bb-flying #pause-btn {
 .m-btn.off::after {
   content: none;
 }
+/* 画面を開いた瞬間は光らせず、そこにいると6秒に1回光る（光るのは1回の終わりのほう） */
 @keyframes m-shine {
-  0% {
+  0%,
+  86% {
     background-position: 160% 0;
   }
-  14%,
   100% {
     background-position: -60% 0;
   }
@@ -8542,10 +8543,36 @@ body.bb-flying #pause-btn {
   font-size: 17px;
   margin-right: 1px;
 }
-.streak-chip.end {
-  background: rgba(255, 255, 255, 0.14);
-  box-shadow: none;
-  color: var(--muted);
+.streak-chip {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.streak-chip .flame {
+  width: 16px;
+  height: 21px;
+  margin: -4px 2px -2px -4px;
+  transform-origin: 50% 100%;
+  animation: flame 0.5s ease-in-out infinite alternate;
+  filter: drop-shadow(0 0 3px rgba(255, 220, 80, 0.9));
+}
+.streak-chip .flame .fo {
+  fill: #fff3b0;
+}
+.streak-chip .flame .fi {
+  fill: #ff7a1a;
+}
+.streak-chip.small .flame {
+  width: 12px;
+  height: 16px;
+}
+@keyframes flame {
+  from {
+    transform: scale(1, 1) rotate(-3deg);
+  }
+  to {
+    transform: scale(0.92, 1.1) rotate(3deg);
+  }
 }
 .streak-chip.small {
   margin: 0;
@@ -8675,7 +8702,8 @@ body.bb-flying #pause-btn {
 @media (prefers-reduced-motion: reduce) {
   .xp-box.leveled .xp-lv b,
   .xp-up,
-  .streak-chip {
+  .streak-chip,
+  .streak-chip .flame {
     animation: none;
   }
   .hud-telop.show {
