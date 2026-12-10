@@ -42,7 +42,7 @@ import {
 import { GameRenderer } from './renderer';
 import { applyUiSettings, loadSettings, saveSettings, type Settings } from './settings';
 import { applyTouchLayout, currentButtonPositions } from './touchLayout';
-import { checkTitles, MOVED_TITLES, RENAMED_TITLES, gachaBadge, markGachaSeen, markRecordsSeen, recordsBadge, HORDE_CPU_LEVEL, HORDE_LEVEL_ADD, HORDE_LEVEL_STEP, hordeReward, loadProgress, MISSION_BONUS, MISSION_REWARD, missionGoal, missionText, recordMatch, refreshMissions, saveProgress, TITLES, TITLE_GROUPS, type MatchStats } from './progress';
+import { checkTitles, MOVED_TITLES, RENAMED_TITLES, gachaBadge, markGachaSeen, markRecordsSeen, recordsBadge, HORDE_CPU_LEVEL, HORDE_LEVEL_ADD, HORDE_LEVEL_STEP, hordeReward, loadProgress, MISSION_BONUS, MISSION_REWARD, missionGoal, missionText, recordMatch, refreshMissions, saveProgress, TITLES, TITLE_GROUPS, type MatchStats, TITLE_CPU_LEVEL, titleStatsOf, addXp, matchXp, recordStreak, xpNeed, LEVEL_MAX, SOLO_XP_RATE, type XpGain } from './progress';
 import { claimLogin, recordBaseballWin, DUP_REFUND, GACHA_COST, LOGIN_REWARDS, loadWallet, PITY_LIMIT, pullGacha, recordWin, saveWallet, SSR_RATE, UR_PITY_LIMIT, UR_RATE, urAvailable, WIN_DAILY_CAP, testGrantAll, type PullResult } from './wallet';
 
 /** UR のカード・衣装ボタンの上に舞うキラキラの粒（中身は styles.css の .ur-sp） */
@@ -149,6 +149,81 @@ function playCoinBadges(root: HTMLElement): void {
     });
   }
 }
+/** メニュー上のレベル（バーつき） */
+function levelChip(): string {
+  const st = progress.level ?? { lv: 1, xp: 0, total: 0 };
+  const pct = st.lv >= LEVEL_MAX ? 100 : Math.round((st.xp / xpNeed(st.lv)) * 100);
+  return `<div class="lv-chip" title="次のレベルまで ${st.lv >= LEVEL_MAX ? 0 : xpNeed(st.lv) - st.xp}"><span>Lv.<b>${st.lv}</b></span><i><i style="width:${pct}%"></i></i></div>`;
+}
+/** メニュー上の連勝（2連勝以上のとき） */
+function streakChipMenu(): string {
+  const cur = progress.winStreak?.cur ?? 0;
+  return cur >= 2 ? `<div class="streak-chip small"><b>${cur}</b>連勝中</div>` : '';
+}
+/** 連勝の表示（2連勝以上）・止まった連勝 */
+function streakLine(r: { cur: number; ended: number }): string {
+  if (r.cur >= 2) return `<div class="streak-chip"><b>${r.cur}</b>連勝中！</div>`;
+  if (r.ended >= 2) return `<div class="streak-chip end">${r.ended}連勝でストップ</div>`;
+  return '';
+}
+/** 結果画面のレベルの帯：経験値バー（はじめは試合の前のところ。playLevelBox で伸ばす） */
+function levelBox(g: XpGain, solo: boolean): string {
+  const pct = g.from.lv >= LEVEL_MAX ? 100 : Math.round((g.from.xp / xpNeed(g.from.lv)) * 100);
+  return `<div class="xp-box">
+      <div class="xp-top"><span class="xp-lv">Lv.<b>${g.from.lv}</b></span><span class="xp-gain">+${g.xp} EXP${solo ? `<small>（ひとりで遊ぶと${Math.round(SOLO_XP_RATE * 100)}%）</small>` : ''}</span><span class="xp-next"></span></div>
+      <div class="xp-bar"><i style="width:${pct}%"></i></div>
+      <div class="xp-up"></div>
+    </div>`;
+}
+/** 経験値バーを伸ばす。レベルが上がるときは満タンにして「レベルアップ！」を出し、次のレベルのバーを伸ばす */
+function playLevelBox(root: HTMLElement, g: XpGain, delayMs: number): void {
+  const box = root.querySelector<HTMLElement>('.xp-box');
+  if (!box) return;
+  const lvEl = box.querySelector<HTMLElement>('.xp-lv b')!;
+  const bar = box.querySelector<HTMLElement>('.xp-bar i')!;
+  const next = box.querySelector<HTMLElement>('.xp-next')!;
+  const up = box.querySelector<HTMLElement>('.xp-up')!;
+  const pctOf = (lv: number, xp: number) => (lv >= LEVEL_MAX ? 100 : Math.round((xp / xpNeed(lv)) * 100));
+  const showNext = () => {
+    next.textContent = g.to.lv >= LEVEL_MAX ? '最高レベル' : `次のレベルまで ${xpNeed(g.to.lv) - g.to.xp}`;
+  };
+  const upText = () => `レベルアップ！ <b>Lv.${g.to.lv}</b>${g.coins ? ` <span class="coin-icon"></span>+${g.coins}` : ''}`;
+  if (reduceMotion()) {
+    lvEl.textContent = String(g.to.lv);
+    bar.style.width = `${pctOf(g.to.lv, g.to.xp)}%`;
+    showNext();
+    if (g.ups.length) up.innerHTML = upText();
+    return;
+  }
+  // バーを1段ずつ伸ばす（レベルが上がるごとに満タン → 0 から）
+  const steps: { lv: number; to: number }[] = g.ups.map((_, i) => ({ lv: i === 0 ? g.from.lv : g.ups[i - 1], to: 100 }));
+  steps.push({ lv: g.to.lv, to: pctOf(g.to.lv, g.to.xp) });
+  let t = delayMs;
+  steps.forEach((st, i) => {
+    setTimeout(() => {
+      if (!box.isConnected) return;
+      if (i > 0) {
+        // 次のレベルへ：数字を上げて、バーを0から
+        lvEl.textContent = String(st.lv);
+        box.classList.remove('leveled');
+        void box.offsetWidth;
+        box.classList.add('leveled');
+        bar.style.transition = 'none';
+        bar.style.width = '0%';
+        void bar.offsetWidth;
+        bar.style.transition = '';
+        if (i === 1) {
+          up.innerHTML = upText();
+          sfx.gacha(3);
+        }
+      }
+      bar.style.width = `${st.to}%`;
+    }, t);
+    t += i === 0 ? 650 : 750;
+  });
+  setTimeout(() => box.isConnected && showNext(), t);
+}
+
 /** 称号を手に入れた：上から帯が降りてくる */
 function showTitleBanner(titles: { name: string; coins: number }[], delayMs = 0): void {
   if (!titles.length) return;
@@ -801,18 +876,29 @@ function showBaseballResult(g: Baseball, mySlot: number, online = false): void {
   const ks = g.log.filter(([, r, p]) => p === mySlot && r === 'strikeout').length;
   // 野球の成績を残す（称号用）。勝ったチームの人にはコイン
   let coins = 0;
+  let first = 0;
+  let xpGain: XpGain | null = null;
+  let streak = '';
+  // 称号に数える試合：オンライン、またはCPUが全員 TITLE_CPU_LEVEL 以上
+  const titleOk = online || g.setup.players.filter((p) => p.cpu).every((p) => p.level >= TITLE_CPU_LEVEL);
   if (me) {
-    const st = (progress.bb ??= { games: 0, wins: 0, hits: 0, hr: 0, ks: 0 });
-    st.games++;
-    st.hits += hits;
-    st.hr += hr;
-    st.ks += ks;
-    if (w >= 0 && w === myTeam) {
-      st.wins++;
-      coins = recordBaseballWin(wallet);
-    }
+    const won = w >= 0 && w === myTeam;
+    const bump = (st: { games: number; wins: number; hits: number; hr: number; ks: number }) => {
+      st.games++;
+      st.hits += hits;
+      st.hr += hr;
+      st.ks += ks;
+      if (won) st.wins++;
+    };
+    // 称号に数える記録は、この試合を足す前の記録から作る
+    const ts = titleStatsOf(progress);
+    bump((progress.bb ??= { games: 0, wins: 0, hits: 0, hr: 0, ks: 0 }));
+    if (titleOk) bump(ts.bb);
+    if (won) ({ got: coins, first } = recordBaseballWin(wallet));
+    xpGain = addXp(progress, wallet, matchXp({ online, won, kos: 0, baseball: true }));
+    streak = streakLine(recordStreak(progress, won));
     // 野球の称号
-    for (const t of checkTitles(progress, wallet)) toast(`称号「${t.name}」を手に入れた！ +${t.coins}`, 3500);
+    showTitleBanner(checkTitles(progress, wallet), 600);
     saveWallet(wallet);
     saveProgress(progress);
   }
@@ -854,6 +940,9 @@ function showBaseballResult(g: Baseball, mySlot: number, online = false): void {
         <table class="bb-line"><tr><th></th>${head}<th>計</th></tr>${row(0)}${row(1)}</table>
         ${cardGrid}
         ${coins > 0 ? `<p class="bb-coins">勝利 +${coins} コイン</p>` : me && w >= 0 && w === myTeam ? '<p class="bb-coins">今日の勝利コインは上限に達しています</p>' : ''}
+        ${first ? `<p class="bb-coins first-win">本日初勝利ボーナス +${first} コイン</p>` : ''}
+        ${streak}${xpGain ? levelBox(xpGain, !online) : ''}
+        ${me && !titleOk ? `<div class="title-note">CPUの強さが${TITLE_CPU_LEVEL}以上の試合だけ、称号の記録に数えます</div>` : ''}
       </div>
       ${
         online
@@ -862,6 +951,7 @@ function showBaseballResult(g: Baseball, mySlot: number, online = false): void {
       }
     </div>`;
   document.body.appendChild(el);
+  if (xpGain) playLevelBox(el, xpGain, 400);
   if (online) {
     // オンライン：ルームに戻る／もう1戦（全員が押すと次の試合が始まる）
     el.querySelector('[data-room]')!.addEventListener('click', () => {
@@ -1284,6 +1374,7 @@ function myProfile(): Profile {
     t3: progress.tour?.third ?? 0,
     t2: progress.tour?.second ?? 0,
     tc: progress.titles.length,
+    lv: progress.level?.lv ?? 1,
   };
 }
 
@@ -1302,7 +1393,7 @@ function agoText(t: number): string {
 
 /** 名刺カード（案A）。p がなければ「未設定」のカード。together はフレンドのときだけ。myCode は自分のカードの名前の横に出すコード（タップでコピー） */
 function profileCard(name: string, code: string, p: Profile | undefined, together?: number, myCode?: string): string {
-  const nm = `<div class="pc-nmrow"><div class="pc-nm">${esc(name)}</div>${myCode !== undefined ? `<button type="button" class="pc-mycode" id="fr-copy" ${myCode ? '' : 'disabled'}><small>フレンドコード</small><b>${esc(myCode || '…')}</b><span>コピー</span></button>` : ''}</div>`;
+  const nm = `<div class="pc-nmrow"><div class="pc-nm">${p?.lv ? `<span class="pc-lv">Lv.${p.lv}</span>` : ''}${esc(name)}</div>${myCode !== undefined ? `<button type="button" class="pc-mycode" id="fr-copy" ${myCode ? '' : 'disabled'}><small>フレンドコード</small><b>${esc(myCode || '…')}</b><span>コピー</span></button>` : ''}</div>`;
   const [c1, c2] = PROFILE_COLORS[p?.color ?? 6] ?? PROFILE_COLORS[0];
   // フレンドコード（自分のカードでは出さない：フレンド画面の左に出ている）と、一緒に戦った回数（フレンドのとき）
   const meta = [code ? `フレンドコード ${esc(code)}` : '', together !== undefined ? `一緒に戦った ${together}回` : ''].filter(Boolean).join('　・　');
@@ -2674,6 +2765,7 @@ function showMenu(sub: 'solo' | 'multi' | null = null): void {
      <div class="m-top">
        <img class="m-logo" src="${logoUrl}" alt="トバセ！" draggable="false"/>${PREVIEW ? '<span class="preview-badge">テスト表示中</span>' : ''}
        <div class="grow"></div>
+       ${streakChipMenu()}${levelChip()}
        ${coinBadge()}
        ${canInstall() ? `<button class="m-icon" id="install" title="ホーム画面に追加">${ICONS.install}</button>` : ''}
        <button class="m-icon m-news" id="news" title="お知らせ">${ICONS.news}${unreadNews().length ? '<span class="m-dot"></span>' : ''}</button>
@@ -2878,7 +2970,7 @@ function showLocalRules(): void {
      <div data-pane="cpu">
        <div class="setup-grid">
          <div class="opt" data-hide="baseball">CPUの人数 ${seg('cpu', [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']], settings.cpuCount)}</div>
-         <div class="opt">CPUの強さ ${seg('lv', [[1, '1'], [3, '3'], [5, '5'], [7, '7'], [9, '9']], settings.cpuLevel)}</div>
+         <div class="opt">CPUの強さ <small class="muted">（${TITLE_CPU_LEVEL}以上で称号の記録に数えます）</small> ${seg('lv', [[1, '1'], [3, '3'], [5, '5'], [7, '7'], [9, '9']], settings.cpuLevel)}</div>
        </div>
        <div class="cpu-pick" data-cpupick></div>
        <div class="team-pick" data-team data-hide="baseball"></div>
@@ -3116,6 +3208,7 @@ function showHordeResults(setup: MatchSetup, view: ViewState | null): void {
   const coins = hordeReward(kos, total);
   const coinsBefore = wallet.coins;
   wallet.coins += coins;
+  // 100人組手はCPUの強さを選べない（敵は弱めから始まる）ので、勝利・撃墜などの称号の記録には数えない（100人組手の称号は自己ベストで決まる）
   const got = recordMatch(progress, wallet, {
     charId: setup.players[0].charId,
     won: clear,
@@ -3127,7 +3220,8 @@ function showHordeResults(setup: MatchSetup, view: ViewState | null): void {
     specials: tally.specials,
     smashes: tally.smashes,
     items: tally.items,
-  });
+  }, undefined, false);
+  const xpGain = addXp(progress, wallet, matchXp({ online: false, won: clear, kos: 0, horde: kos }));
   saveProgress(progress);
   saveWallet(wallet);
   const lines = [
@@ -3148,6 +3242,7 @@ function showHordeResults(setup: MatchSetup, view: ViewState | null): void {
      </div>
      ${coins ? `<div class="reward"><span class="coin-icon"></span>+${coins} コイン<small>（所持 <span class="res-coins">${wallet.coins.toLocaleString()}</span>）</small></div>` : ''}
      ${lines.length ? `<div class="reward-sub">${lines.map((l) => `<div>${rewardMark()}${l}</div>`).join('')}</div>` : ''}
+     ${levelBox(xpGain, true)}
      <div class="footer">
        <button class="btn" id="menu">メニューへ</button>
        <button class="btn primary" id="again">もう一度</button>
@@ -3159,6 +3254,7 @@ function showHordeResults(setup: MatchSetup, view: ViewState | null): void {
       const rc = root.querySelector<HTMLElement>('.res-coins');
       if (rc) countUp(rc, coinsBefore, wallet.coins, 500);
       showTitleBanner(got.titles, 900);
+      playLevelBox(root, xpGain, 500);
     },
   );
 }
@@ -3537,7 +3633,7 @@ function onPredictEnd(results: ResultEntry[]): void {
       pr.hit++;
       pr.coins += coins;
     }
-    for (const t of checkTitles(progress, wallet)) toast(`称号「${t.name}」を手に入れた！ +${t.coins}`, 3500);
+    showTitleBanner(checkTitles(progress, wallet), 600);
     saveProgress(progress);
     saveWallet(wallet);
     social.setProfile(myProfile());
@@ -3644,7 +3740,7 @@ function onTourLobby(l: LobbyInfo): void {
     wallet.coins += TOUR_PRIZE;
     // 優勝の回数を記録して、プロフィールに出す（称号も調べる）
     (progress.tour ??= { wins: 0, third: 0 }).wins++;
-    for (const tt of checkTitles(progress, wallet)) toast(`称号「${tt.name}」を手に入れた！ +${tt.coins}`, 3500);
+    showTitleBanner(checkTitles(progress, wallet), 600);
     saveProgress(progress);
     saveWallet(wallet);
     social.setProfile(myProfile());
@@ -3775,12 +3871,16 @@ function showResults(results: ResultEntry[], setup: MatchSetup, online: boolean)
     saveWallet(wallet);
     // 勝利のコインは1日 WIN_DAILY_CAP 枚まで。今日の分と上限を出す
     const cap = r.capped ? (r.base > 0 ? `<span class="cap">本日の上限に達しました</span>` : `<span class="cap">本日の上限に達しているため、勝利のコインはもらえません</span>`) : '';
-    reward = `<div class="reward"><span class="coin-icon"></span>勝利 +${r.base} コイン${cap}${
+    reward = `<div class="reward"><span class="coin-icon"></span>勝利 +${r.base} コイン${cap}${r.first ? `<span class="bonus first-win">本日初勝利ボーナス +${r.first}</span>` : ''}${
       r.bonus ? `<span class="bonus">通算${r.bonus.wins}勝ボーナス +${r.bonus.amount}</span>` : ''
     }<small>（本日の勝利コイン ${r.today}/${WIN_DAILY_CAP}・所持 __COINS__・通算 ${r.total} 勝）</small></div>`;
   }
   // 戦績・ミッション・称号（自分が戦った試合だけ）
   let gotTitles: { name: string; coins: number }[] = [];
+  let xpGain: XpGain | null = null;
+  let streakHtml = '';
+  // 称号に数える試合：オンライン、またはCPUが全員 TITLE_CPU_LEVEL 以上
+  const titleOk = online || setup.players.filter((p) => p.cpu).every((p) => p.cpuLevel >= TITLE_CPU_LEVEL);
   if (myResult) {
     const me = setup.players.find((p) => p.slot === mine)!;
     const stats: MatchStats = {
@@ -3796,8 +3896,10 @@ function showResults(results: ResultEntry[], setup: MatchSetup, online: boolean)
       items: tally.items,
       mode: setup.rules.horde ? undefined : setup.rules.mode,
     };
-    const got = recordMatch(progress, wallet, stats);
+    const got = recordMatch(progress, wallet, stats, undefined, titleOk);
     gotTitles = got.titles;
+    xpGain = addXp(progress, wallet, matchXp({ online, won: stats.won, kos: stats.kos }));
+    if (setup.players.length >= 2) streakHtml = streakLine(recordStreak(progress, stats.won));
     saveProgress(progress);
     saveWallet(wallet);
     const lines = [
@@ -3806,6 +3908,8 @@ function showResults(results: ResultEntry[], setup: MatchSetup, online: boolean)
       ...got.titles.map((t) => `称号「${esc(t.name)}」を手に入れた！ +${t.coins}`),
     ];
     if (lines.length) reward += `<div class="reward-sub">${lines.map((l) => `<div>${rewardMark()}${l}</div>`).join('')}</div>`;
+    reward += streakHtml + levelBox(xpGain, !online);
+    if (!titleOk) reward += `<div class="title-note">CPUの強さが${TITLE_CPU_LEVEL}以上の試合だけ、称号の記録に数えます（ミッションはどの強さでも進みます）</div>`;
   }
   if (online) reward += predictLines(results, setup);
   // 所持コインは、勝利・ミッション・称号をすべて足したあとの数を出す
@@ -3836,6 +3940,7 @@ function showResults(results: ResultEntry[], setup: MatchSetup, online: boolean)
       const landed = 600 + results.length * 140;
       if (rc) countUp(rc, coinsBefore, wallet.coins, landed);
       showTitleBanner(gotTitles, landed + 300);
+      if (xpGain) playLevelBox(root, xpGain, landed);
       root.querySelector('#lobby')?.addEventListener('click', () => {
         startDemo();
         showLobby();
@@ -3973,6 +4078,10 @@ function showHowTo(): void {
        </div>
        <div class="hp-grid rise" data-pane="other">
          <div class="hp-card"><div class="hp-h"><b>アイテム・ステージギミック</b></div><p>ルールで「あり」にすると、アイテムが落ちてきて、触れると使えます。落ちているアイテムの上に効果が書いてあり、効果中は自分の枠の上にしるしが出ます。${ITEM_NAMES.map((n, i) => `<br/>・${n}：${ITEM_INFO[i].effect.replace('！', '')}`).join('')}<br/>ギミックはキャラ別ステージごとに違う仕掛け（強風・レーザー・スクーターなど）で、来る前に予告が出ます。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>プレイヤーレベル</b></div><p>試合をすると経験値がたまり、レベルが上がるとコインがもらえます（10の倍数のレベルは多め）。オンライン対戦は勝ち・撃墜で多くたまり、ひとりで遊ぶ試合（CPU戦・100人組手・野球のCPU戦）はオンラインの${Math.round(SOLO_XP_RATE * 100)}%です。レベルが上がるほど、次のレベルまでに要る経験値が増えます。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>称号</b></div><p>ひとりで遊ぶ試合（CPU戦・野球のCPU戦）は、CPUの強さがすべて${TITLE_CPU_LEVEL}以上のときだけ、勝利・撃墜などの称号の記録に数えます。100人組手の試合は数えません（100人組手の称号は、倒した人数の自己ベストで決まります）。オンライン対戦はいつも数えます。デイリーミッションは、CPUの強さに関係なく進みます。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>連勝・本日初勝利</b></div><p>続けて勝つと結果画面に連勝数が出ます（メニューにも出ます）。その日はじめて勝った試合は、勝利のコインがもう1回分もらえます（このぶんは1日の勝利コインの上限に数えません）。</p></div>
+         <div class="hp-card"><div class="hp-h"><b>オンライン対戦</b></div><p>オンラインのルームは、プレイヤーが2人以上いないと始められません（CPUを足しても、プレイヤー1人では始められません）。ひとりで遊ぶときはCPU戦をどうぞ。</p></div>
          <div class="hp-card"><div class="hp-h"><b>クレジット</b></div><p>キャラクター・BGM・効果音はすべてこのゲームのプログラムで作っています。</p></div>
        </div>
      </div>
@@ -4203,7 +4312,9 @@ function showRecords(tab: 'missions' | 'records' | 'titles'): void {
   } else if (tab === 'records') {
     const t = progress.totals;
     const hb = progress.hordeBest;
-    body = `<div class="muted">通算：${t.matches}試合・${t.wins}勝・${t.kos}撃墜・投げ${t.throws}回・必殺技${t.specials}回</div>
+    const lv = progress.level ?? { lv: 1, xp: 0, total: 0 };
+    body = `<div class="muted">プレイヤーレベル：Lv.${lv.lv}（${lv.lv >= LEVEL_MAX ? '最高レベル' : `次のレベルまで ${xpNeed(lv.lv) - lv.xp}`}・これまでの経験値 ${lv.total.toLocaleString()}）・最長連勝：${progress.winStreak?.best ?? 0}連勝</div>
+      <div class="muted">通算：${t.matches}試合・${t.wins}勝・${t.kos}撃墜・投げ${t.throws}回・必殺技${t.specials}回</div>
       <div class="muted">100人組手のベスト：${hb ? `${hb.kos}人（${esc(getCharacter(hb.charId).name)}）${hb.kos >= HORDE.size ? `・${fmtTime(hb.frames)}` : ''}` : 'まだ遊んでいません'}</div>
       <table class="rec"><tr><th>キャラ</th><th>試合</th><th>勝利</th><th>勝率</th><th>撃墜</th><th>落下</th><th>与ダメ</th></tr>${CHARACTERS.map((c) => {
         const r = progress.records[c.id] ?? { matches: 0, wins: 0, kos: 0, falls: 0, dealt: 0 };
@@ -4211,6 +4322,7 @@ function showRecords(tab: 'missions' | 'records' | 'titles'): void {
       }).join('')}</table>`;
   } else {
     body = `<div class="muted">手に入れた称号 ${progress.titles.length} / ${TITLES.length}（手に入れるとコインがもらえます）</div>
+      <div class="muted title-rule">ひとりで遊ぶ試合（CPU戦・野球のCPU戦）は、CPUの強さがすべて${TITLE_CPU_LEVEL}以上のときだけ称号の記録に数えます（100人組手の試合は数えません。100人組手の称号は自己ベストで決まります）。オンライン対戦はいつも数えます。</div>
       ${TITLE_GROUPS.map((g) => {
         // 種類ごとにまとめる（どの種類にも当てはまらない称号は、最後の種類の後ろに出す）
         // 同じ種類の中は、条件の種類（勝利・撃墜など）ごとに、やさしい順（もらえるコインが少ない順）に並べる
@@ -4621,7 +4733,7 @@ function pullAndOpen(n: 1 | 10): void {
   const titles = checkTitles(progress, wallet);
   if (titles.length) {
     saveProgress(progress);
-    setTimeout(() => toast(titles.map((t) => `称号「${t.name}」を手に入れた！ +${t.coins}`).join(' / '), 4000), 2500);
+    showTitleBanner(titles, 2500);
   }
   saveWallet(wallet);
   playGachaOpening(
@@ -5672,7 +5784,9 @@ function showLobby(): void {
   // 野球：赤・青を同じ人数にしないと始められない（奇数人ではできない）
   const bbRed = l.players.filter((p) => (p.team ?? 0) % 2 === 0).length;
   const bbUneven = l.rules.mode === 'baseball' && bbRed * 2 !== l.players.length;
-  const canStart = !l.inMatch && notReady === 0 && !bbUneven && (tourLive || (tourOn ? l.players.length >= 3 : l.players.length >= 2 && (!l.rules.teams || teamCount >= 2)));
+  // オンラインは、つながっているプレイヤー（CPU以外）が2人以上いないと始められない
+  const fewHumans = humanN < 2;
+  const canStart = !l.inMatch && notReady === 0 && !bbUneven && !fewHumans && (tourLive || (tourOn ? l.players.length >= 3 : l.players.length >= 2 && (!l.rules.teams || teamCount >= 2)));
   const startLabel = tourOn ? 'トーナメント開始！' : '対戦開始！';
   // トーナメントの途中：ホストの開始ボタンの代わりに、全員の「OK！」で次の試合へ
   const okHumans = l.players.filter((p) => !p.cpu && p.connected);
@@ -5706,8 +5820,9 @@ function showLobby(): void {
      ${hostControls}
      <div class="footer">
        <button class="btn" id="leave">抜ける</button>
+       ${isHost && !tourLive && fewHumans ? '<span class="muted">オンラインはプレイヤーが2人以上いないと始められません（CPUだけでは始められません）</span>' : ''}
        ${isHost && !tourOn && l.rules.teams && teamCount < 2 ? '<span class="muted">2チーム以上に分けてください</span>' : ''}
-       ${isHost && tourOn && !tourLive && l.players.length < 3 ? '<span class="muted">トーナメントは3人から（CPUを足せます）</span>' : ''}
+       ${isHost && tourOn && !tourLive && l.players.length < 3 ? '<span class="muted">トーナメントは3人から（プレイヤー2人以上＋CPUでもできます）</span>' : ''}
        ${isHost && bbUneven ? `<span class="muted">野球は赤・青を同じ人数にしてください（今は赤${bbRed}人・青${l.players.length - bbRed}人。CPUを足すか、チームを変えてください）</span>` : ''}
        ${isHost ? `<span class="rule-sum">${ruleSummaryHtml([...(tourOn ? [`トーナメント（3位決定戦${l.tourThird !== false ? 'あり' : 'なし'}）`] : []), ...ruleSummaryParts(l.rules, l.stageId, cpus.length, cpuLevel, true)])}</span>` : ''}
        ${isHost && !tourLive ? `<span class="ready-count ${allReady ? 'all' : ''}">準備OK ${readyN}/${humanN}${notReady ? '（全員そろうと始められます）' : ''}</span>` : ''}

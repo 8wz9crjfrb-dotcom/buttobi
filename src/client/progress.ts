@@ -53,6 +53,107 @@ export interface Progress {
   /** メニューの赤い点：最後にその画面を開いたときの状態（開くと赤い点が消える） */
   /** afford：最後に見たとき、ガチャを引けるだけコインがあったか */
   seen?: { coins: number; missionDay: string; missionsDone: number; titles: number; afford?: boolean };
+  /**
+   * 称号に数える記録。ひとりで遊ぶ試合（CPU戦・野球のCPU戦・100人組手）は、CPUの強さが TITLE_CPU_LEVEL 以上のときだけ足す。
+   * オンライン対戦はいつも足す。この仕組みを入れる前の記録は、はじめて読み込んだときにそのまま写す
+   */
+  titleStats?: TitleStats;
+  /** プレイヤーレベル（lv）と、今のレベルでたまっている経験値（xp）・これまでの経験値の合計（total） */
+  level?: { lv: number; xp: number; total: number };
+  /** 連勝：今の連勝数・一番長い連勝・最後に止まった連勝（2連勝以上のとき） */
+  winStreak?: { cur: number; best: number };
+}
+
+export interface TitleStats {
+  totals: Totals;
+  modeWins: Record<string, number>;
+  /** キャラごとの勝ち数 */
+  charWins: Record<string, number>;
+  bb: { games: number; wins: number; hits: number; hr: number; ks: number };
+}
+
+/** ひとりで遊ぶとき、称号に数えるCPUの強さ（これ以上） */
+export const TITLE_CPU_LEVEL = 7;
+
+/** 称号に数える記録（なければ、今までの記録から作る） */
+export function titleStatsOf(p: Progress): TitleStats {
+  return (p.titleStats ??= {
+    totals: { ...p.totals },
+    modeWins: { ...(p.modeWins ?? {}) },
+    charWins: Object.fromEntries(Object.entries(p.records).map(([k, r]) => [k, r.wins])),
+    bb: { games: 0, wins: 0, hits: 0, hr: 0, ks: 0, ...(p.bb ?? {}) },
+  });
+}
+
+/** 称号の条件を調べるときに使う記録（勝利・撃墜などの数は、称号に数える記録に置きかえる） */
+function titleView(p: Progress): Progress {
+  const ts = titleStatsOf(p);
+  return {
+    ...p,
+    totals: ts.totals,
+    modeWins: ts.modeWins,
+    records: Object.fromEntries(Object.entries(ts.charWins).map(([k, wins]) => [k, { matches: 0, wins, kos: 0, falls: 0, dealt: 0 }])),
+    bb: ts.bb,
+  };
+}
+
+// ---------------------------------------------------------------- プレイヤーレベル
+export const LEVEL_MAX = 99;
+/** レベル lv から次のレベルに上がるのに要る経験値（レベルが上がるほど多くなる） */
+export function xpNeed(lv: number): number {
+  return 80 + 20 * lv + 2 * lv * lv;
+}
+/** ひとりで遊ぶ試合の経験値の倍率（オンラインより上がりにくい） */
+export const SOLO_XP_RATE = 0.4;
+/** 1試合でもらえる経験値（もとの量）。ひとりで遊ぶ試合は SOLO_XP_RATE をかける */
+export function matchXp(o: { online: boolean; won: boolean; kos: number; horde?: number; baseball?: boolean }): number {
+  const base = o.horde !== undefined ? 10 + Math.min(100, o.horde) : 20 + (o.won ? 20 : 0) + Math.min(10, o.kos) * 3;
+  return o.online ? base : Math.max(1, Math.round(base * SOLO_XP_RATE));
+}
+/** レベルが上がったときのコイン（10の倍数のレベルは多め） */
+export function levelReward(lv: number): number {
+  return lv % 10 === 0 ? 200 : 30;
+}
+export interface XpGain {
+  /** もらった経験値 */
+  xp: number;
+  from: { lv: number; xp: number };
+  to: { lv: number; xp: number };
+  /** 上がったレベル（順に） */
+  ups: number[];
+  coins: number;
+}
+/** 経験値を足して、レベルが上がったらコインを渡す */
+export function addXp(p: Progress, w: Wallet, xp: number): XpGain {
+  const st = (p.level ??= { lv: 1, xp: 0, total: 0 });
+  const from = { lv: st.lv, xp: st.xp };
+  const ups: number[] = [];
+  let coins = 0;
+  st.total += xp;
+  st.xp += xp;
+  while (st.lv < LEVEL_MAX && st.xp >= xpNeed(st.lv)) {
+    st.xp -= xpNeed(st.lv);
+    st.lv++;
+    ups.push(st.lv);
+    coins += levelReward(st.lv);
+  }
+  if (st.lv >= LEVEL_MAX) st.xp = 0;
+  w.coins += coins;
+  return { xp, from, to: { lv: st.lv, xp: st.xp }, ups, coins };
+}
+
+// ---------------------------------------------------------------- 連勝
+/** 勝ち負けを記録する。止まった連勝（2連勝以上のとき）を返す */
+export function recordStreak(p: Progress, won: boolean): { cur: number; ended: number } {
+  const st = (p.winStreak ??= { cur: 0, best: 0 });
+  if (won) {
+    st.cur++;
+    st.best = Math.max(st.best, st.cur);
+    return { cur: st.cur, ended: 0 };
+  }
+  const ended = st.cur >= 2 ? st.cur : 0;
+  st.cur = 0;
+  return { cur: 0, ended };
 }
 
 // ---------------------------------------------------------------- メニューの赤い点（一度見ると消える）
@@ -317,6 +418,7 @@ function fresh(): Progress {
     titles: [],
     missions: freshMissions(dayKey(new Date())),
     tutorialDone: false,
+    titleStats: { totals: { matches: 0, wins: 0, kos: 0, throws: 0, taunts: 0, specials: 0, items: 0 }, modeWins: {}, charWins: {}, bb: { games: 0, wins: 0, hits: 0, hr: 0, ks: 0 } },
   };
 }
 
@@ -331,10 +433,15 @@ function loadProgressRaw(): Progress {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return fresh();
-    const p = { ...fresh(), ...JSON.parse(raw) } as Progress;
+    const saved = JSON.parse(raw) as Partial<Progress>;
+    const p = { ...fresh(), ...saved } as Progress;
+    // 前の版の記録：称号に数える記録はまだないので、今までの記録から作る（空の初期値を使わない）
+    if (!saved.titleStats) p.titleStats = undefined;
     p.totals = { ...fresh().totals, ...p.totals };
     if (!Array.isArray(p.titles)) p.titles = [];
     if (!p.records || typeof p.records !== 'object') p.records = {};
+    // 称号に数える記録がまだなければ、今までの記録から作る
+    titleStatsOf(p);
     return p;
   } catch {
     return fresh();
@@ -366,8 +473,9 @@ export function missionGoal(id: string): number {
 /** 新しく手に入れた称号を調べて、コインを渡す */
 export function checkTitles(p: Progress, w: Wallet): TitleDef[] {
   const got: TitleDef[] = [];
+  const view = titleView(p);
   for (const t of TITLES) {
-    if (p.titles.includes(t.id) || !t.check(p, w)) continue;
+    if (p.titles.includes(t.id) || !t.check(view, w)) continue;
     p.titles.push(t.id);
     w.coins += t.coins;
     got.push(t);
@@ -375,9 +483,14 @@ export function checkTitles(p: Progress, w: Wallet): TitleDef[] {
   return got;
 }
 
-/** 1試合の結果を記録する。終わったミッション・手に入れた称号と、もらったコインを返す */
-export function recordMatch(p: Progress, w: Wallet, s: MatchStats, now = new Date()): { missions: string[]; bonus: boolean; titles: TitleDef[]; coins: number } {
+/**
+ * 1試合の結果を記録する。終わったミッション・手に入れた称号と、もらったコインを返す。
+ * titleOk = 称号に数える試合（オンライン、または CPU の強さが TITLE_CPU_LEVEL 以上）。ミッションはいつも進む
+ */
+export function recordMatch(p: Progress, w: Wallet, s: MatchStats, now = new Date(), titleOk = true): { missions: string[]; bonus: boolean; titles: TitleDef[]; coins: number } {
   refreshMissions(p, now);
+  // 称号に数える記録は、この試合を足す前の記録から作る（はじめての人・前の版の人）
+  titleStatsOf(p);
   const before = w.coins;
   const r = (p.records[s.charId] ??= { matches: 0, wins: 0, kos: 0, falls: 0, dealt: 0 });
   r.matches++;
@@ -394,6 +507,21 @@ export function recordMatch(p: Progress, w: Wallet, s: MatchStats, now = new Dat
   t.taunts += s.taunts;
   t.specials += s.specials;
   t.items += s.items;
+  if (titleOk) {
+    const ts = titleStatsOf(p);
+    const tt = ts.totals;
+    tt.matches++;
+    if (s.won) {
+      tt.wins++;
+      ts.charWins[s.charId] = (ts.charWins[s.charId] ?? 0) + 1;
+      if (s.mode) ts.modeWins[s.mode] = (ts.modeWins[s.mode] ?? 0) + 1;
+    }
+    tt.kos += s.kos;
+    tt.throws += s.throws;
+    tt.taunts += s.taunts;
+    tt.specials += s.specials;
+    tt.items += s.items;
+  }
   const done: string[] = [];
   for (const m of p.missions.list) {
     if (m.done) continue;

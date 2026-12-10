@@ -68,6 +68,8 @@ export interface Profile {
   tc?: number;
   /** カードの背景（0 = なし＝色だけ。1〜CARD_BG_COUNT） */
   bg?: number;
+  /** プレイヤーレベル（前の版の人はなし） */
+  lv?: number;
 }
 
 /** カードの背景の数（絵は端末側の cardBgs.ts） */
@@ -97,6 +99,7 @@ export function sanitizeProfile(raw: unknown, charIds: string[]): Profile | null
     t2: int(r.t2, 99999),
     tc: int(r.tc, 9999),
     bg: int(r.bg, CARD_BG_COUNT),
+    lv: Math.max(1, int(r.lv, 99)),
   };
 }
 

@@ -7,6 +7,8 @@ import { COUNT_MAIN, COUNTDOWN_FRAMES, respawnWait } from '../shared/sim';
 import { ballStats } from '../shared/ballThrow';
 import { clashMark } from './icons';
 import { buffSvg } from './buffIcons';
+
+const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 import { DEFAULT_HP, isTwoTeam, FX_ARMOR, FX_ATK_DOWN, FX_ATK_UP, FX_SPD_DOWN, FX_SPD_UP, type GameEvent, type MatchSetup, type ViewState } from '../shared/types';
 
 const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
@@ -54,6 +56,19 @@ export class Hud {
   afterVs = false;
   /** 試合開始のステージ名の帯 */
   private stageTitle: HTMLElement = document.createElement('div');
+  /** 実況テロップ（先制・ダブル撃墜・逆転・最後の1機）。ストック・タイム・体力制だけ */
+  private telop: {
+    el: HTMLElement;
+    names: Map<number, string>;
+    teams: boolean;
+    stocks: number;
+    first: boolean;
+    last: { a: number; f: number; n: number } | null;
+    leader: number | null;
+    lastOne: boolean;
+    queue: string[];
+    busyUntil: number;
+  } | null = null;
 
   constructor() {
     this.el = document.getElementById('hud')!;
@@ -154,6 +169,13 @@ export class Hud {
     this.stageTitle.className = 'hud-stage';
     this.stageTitle.innerHTML = training ? '' : `<small>STAGE</small><b>${st.name}</b>${st.charId ? `<span>${getCharacter(st.charId).name}のステージ</span>` : ''}`;
     this.el.append(wrap, this.timer, this.center, this.net, this.revive, this.stageTitle);
+    const m = setup.rules.mode;
+    if (!training && !setup.rules.horde && (m === 'stock' || m === 'time' || m === 'stamina')) {
+      const el = document.createElement('div');
+      el.className = 'hud-telop';
+      this.el.appendChild(el);
+      this.telop = { el, names: new Map(setup.players.map((p) => [p.slot, p.name])), teams: !!setup.rules.teams, stocks: m === 'time' ? 0 : setup.rules.stocks, first: true, last: null, leader: null, lastOne: false, queue: [], busyUntil: 0 };
+    } else this.telop = null;
     this.lastCenter = '';
     this.area = null;
     this.ball = null;
@@ -344,6 +366,47 @@ export class Hud {
     }
   }
 
+  /** 実況テロップ：試合の出来事を拾って、画面の上に短く出す（重なったら順番に） */
+  private updateTelop(v: ViewState, events: GameEvent[]): void {
+    const t = this.telop;
+    if (!t || v.ended || v.countdown > 0) return;
+    const name = (slot: number) => t.names.get(slot) ?? '';
+    for (const e of events) {
+      if (e.k !== 'ko' || e.a === undefined || e.a === e.s) continue;
+      if (t.first) {
+        t.first = false;
+        t.queue.push(`<b>先制！</b><small>${esc(name(e.a))}</small>`);
+      }
+      // 同じ人が続けて撃墜（10秒以内）
+      t.last = t.last && t.last.a === e.a && v.frame - t.last.f <= 600 ? { a: e.a, f: v.frame, n: t.last.n + 1 } : { a: e.a, f: v.frame, n: 1 };
+      if (t.last.n >= 2) t.queue.push(`<b>${t.last.n === 2 ? 'ダブル撃墜！' : t.last.n === 3 ? 'トリプル撃墜！' : `${t.last.n}連続撃墜！`}</b><small>${esc(name(e.a))}</small>`);
+    }
+    if (!t.teams && !t.first) {
+      // 逆転：トップ（ひとりだけ一番）が入れかわった
+      const live = v.fighters.filter((f) => !f.out);
+      const score = (f: (typeof v.fighters)[number]) => (t.stocks ? f.stocks : f.kos - f.falls);
+      const best = Math.max(...live.map(score));
+      const top = live.filter((f) => score(f) === best);
+      if (top.length === 1) {
+        if (t.leader !== null && t.leader !== top[0].slot && live.length >= 2) t.queue.push(`<b>逆転！</b><small>${esc(name(top[0].slot))}がトップに</small>`);
+        t.leader = top[0].slot;
+      }
+      // 最後の1機：残っている全員が残り1機（2人以上・はじめが2機以上のとき）
+      if (t.stocks >= 2 && !t.lastOne && live.length >= 2 && live.every((f) => f.stocks === 1)) {
+        t.lastOne = true;
+        t.queue.push('<b>最後の1機！</b><small>次に落ちたら終わり</small>');
+      }
+    }
+    const now = performance.now();
+    if (t.queue.length && now >= t.busyUntil) {
+      t.el.innerHTML = t.queue.shift()!;
+      t.el.classList.remove('show');
+      void t.el.offsetWidth;
+      t.el.classList.add('show');
+      t.busyUntil = now + 1500;
+    }
+  }
+
   update(v: ViewState, events: GameEvent[]): void {
     // ボタンの表示・配置が変わることがあるので、ときどき測り直す
     if (--this.fitT <= 0) {
@@ -403,6 +466,7 @@ export class Hud {
         p.lastBuffs = b;
       }
     }
+    this.updateTelop(v, events);
     for (const e of events) {
       if (e.k === 'ko') {
         // 自分が撃墜した：自分の枠の上に「撃墜！」が跳ね、タイム制なら点数が弾む

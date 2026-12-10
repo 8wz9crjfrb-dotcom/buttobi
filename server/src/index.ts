@@ -999,6 +999,9 @@ export class Room extends DurableObject<Env> {
   private startFromLobby(): boolean {
     const l = this.lobby;
     if (!l || this.playing || this.rouletteSetup) return false;
+    // オンラインは、つながっているプレイヤー（CPU以外）が2人以上いないと始められない
+    const conn = this.connectedSlots();
+    if (l.humans.filter((h) => conn.has(h.slot)).length < 2) return false;
     if (l.tourOn) return this.startTour();
     const info = this.lobbyInfo();
     const players = info.players.filter((p) => p.cpu || p.connected);

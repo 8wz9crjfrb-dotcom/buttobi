@@ -19,6 +19,8 @@ export interface Wallet {
   /** 今日（winDay の日）に対戦の勝利でもらったコイン（1日の上限 WIN_DAILY_CAP まで） */
   winDay?: string;
   winToday?: number;
+  /** 最後に「その日の最初の勝利ボーナス」を受け取った日 */
+  firstWinDay?: string;
   /** 受け取り済みの通算勝利ボーナスの勝利数 */
   milestone: number;
   /** 持っている衣装の id */
@@ -141,6 +143,7 @@ function loadWalletRaw(): Wallet {
       streak: Math.min(7, num(w.streak)),
       run: num(w.run),
       winDay: typeof w.winDay === 'string' ? w.winDay : '',
+      firstWinDay: typeof w.firstWinDay === 'string' ? w.firstWinDay : '',
       winToday: num(w.winToday),
       milestone: num(w.milestone),
       owned: Array.isArray(w.owned) ? w.owned.filter((id): id is string => typeof id === 'string' && GACHA_COSTUMES.some((c) => c.id === id)) : [],
@@ -192,13 +195,25 @@ export const WIN_DAILY_CAP = 1000;
 
 /** 野球：勝ったチームの人がもらえるコイン（勝利数・勝利ボーナス・ミッションには数えない。1日の上限には含める） */
 export const BB_WIN_COINS = 30;
-export function recordBaseballWin(w: Wallet, now = new Date()): number {
+export function recordBaseballWin(w: Wallet, now = new Date()): { got: number; first: number } {
   const before = winCoinsToday(w, now);
   const got = Math.max(0, Math.min(BB_WIN_COINS, WIN_DAILY_CAP - before));
   w.winDay = dayKey(now);
   w.winToday = before + got;
   w.coins += got;
-  return got;
+  return { got, first: firstWinBonus(w, BB_WIN_COINS, now) };
+}
+
+/**
+ * その日の最初の勝利：勝利のコインをもう1回分（2倍に）。1日の上限には数えない。
+ * もう受け取っていれば 0
+ */
+export function firstWinBonus(w: Wallet, amount: number, now = new Date()): number {
+  const today = dayKey(now);
+  if (w.firstWinDay === today) return 0;
+  w.firstWinDay = today;
+  w.coins += amount;
+  return amount;
 }
 
 /** 今日、勝利でもらったコイン（日付が変わっていたら0） */
@@ -206,7 +221,7 @@ export function winCoinsToday(w: Wallet, now = new Date()): number {
   return w.winDay === dayKey(now) ? w.winToday ?? 0 : 0;
 }
 
-export function recordWin(w: Wallet, online: boolean, cpuLevel: number, now = new Date()): { base: number; full: number; today: number; capped: boolean; bonus: { wins: number; amount: number } | null; total: number } {
+export function recordWin(w: Wallet, online: boolean, cpuLevel: number, now = new Date()): { base: number; full: number; today: number; capped: boolean; bonus: { wins: number; amount: number } | null; total: number; first: number } {
   if (online) w.wins.online++;
   else w.wins.cpu++;
   // 1日の上限まで（上限に届いたら、その日はもう増えない）
@@ -224,5 +239,6 @@ export function recordWin(w: Wallet, online: boolean, cpuLevel: number, now = ne
     w.coins += amt;
     bonus = { wins: total, amount: amt };
   }
-  return { base, full, today: w.winToday, capped: base < full, bonus, total };
+  const first = firstWinBonus(w, full, now);
+  return { base, full, today: w.winToday, capped: base < full, bonus, total, first };
 }

@@ -30,7 +30,7 @@ check('オンラインで勝つと30コイン', recordWin(w2, true, 0).base === 
 let bonus = null;
 for (let i = 0; i < 6; i++) bonus = recordWin(w2, false, 5).bonus ?? bonus;
 check('通算10勝で100コインのボーナス', bonus?.wins === 10 && bonus.amount === 100, `通算${w2.wins.cpu + w2.wins.online}勝`);
-check('合計のコインが合っている', w2.coins === 5 + 10 + 15 + 30 + 6 * 10 + 100, `${w2.coins}`);
+check('合計のコインが合っている（最初の勝利は本日初勝利でもう1回分）', w2.coins === 5 + 10 + 15 + 30 + 6 * 10 + 100 + 5, `${w2.coins}`);
 for (let i = 0; i < 90; i++) recordWin(w2, false, 5);
 check('通算100勝でも節目のボーナス（30・50・100勝）を受け取っている', w2.milestone === 100);
 // ---- 着せ替えガチャ
