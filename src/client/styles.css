@@ -6567,25 +6567,23 @@ table.rec td:first-child {
   font-size: 16px;
 }
 /* 点が入った：前の数字は上へ抜け、新しい数字が下からせり上がって金色に光る */
+/* 前の数字と新しい数字を同じマスに重ねる：幅は広いほうに合わせるので、9→10 のように桁が増えても欠けない */
 .bb-teams b.roll {
-  position: relative;
-  display: inline-block;
+  display: inline-grid;
+  justify-items: end;
   overflow: hidden;
   height: 1.25em;
   line-height: 1.25em;
   min-width: 0.7em;
-  text-align: right;
 }
 .bb-teams b.roll i {
-  display: block;
+  grid-area: 1 / 1;
   font-style: normal;
 }
 .bb-teams b.roll .old {
   animation: bb-roll-old 0.45s ease-out 0.5s both;
 }
 .bb-teams b.roll .new {
-  position: absolute;
-  inset: 0;
   animation: bb-roll-new 0.45s ease-out 0.5s both, bb-roll-glow 1.2s ease-out 0.95s both;
 }
 @keyframes bb-roll-old {
