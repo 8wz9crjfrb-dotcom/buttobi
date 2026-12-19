@@ -14,15 +14,20 @@
     background: #1b1f3b; color: #f3f4ff; font-family: "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif; line-height: 1.6; }
   .card { width: 100%; max-width: 560px; background: #262b52; border: 2px solid #ffd23f; border-radius: 16px; padding: 20px; }
   h1 { margin: 0 0 8px; font-size: 20px; color: #ffd23f; }
+  h2 { margin: 16px 0 6px; font-size: 15px; color: #ffd23f; }
   p { margin: 8px 0; font-size: 14px; }
+  ol { margin: 6px 0; padding-left: 1.4em; font-size: 14px; }
+  li { margin: 6px 0; }
   .url { font-weight: 700; word-break: break-all; }
-  .code { margin: 12px 0; text-align: center; font-size: 28px; font-weight: 900; letter-spacing: 2px; color: #ffd23f; }
-  .btn { display: block; width: 100%; margin: 12px 0 4px; padding: 14px; border: 0; border-radius: 12px; background: #ffd23f; color: #1b1f3b;
+  .code { margin: 8px 0 4px; text-align: center; font-size: 28px; font-weight: 900; letter-spacing: 2px; color: #ffd23f; }
+  .btn { display: block; width: 100%; margin: 10px 0 4px; padding: 14px; border: 0; border-radius: 12px; background: #ffd23f; color: #1b1f3b;
     font: inherit; font-size: 16px; font-weight: 900; text-align: center; text-decoration: none; cursor: pointer; }
   .btn.sub { background: transparent; color: #f3f4ff; border: 1px solid #8a8fc4; font-size: 13px; font-weight: 700; padding: 10px; }
-  .box { margin-top: 12px; padding: 12px; border-radius: 12px; background: #1b1f3b; font-size: 13px; }
-  .box b { color: #ffd23f; }
+  .btn.small { display: inline-block; width: auto; margin: 4px 0; padding: 8px 14px; font-size: 14px; }
+  .box { margin-top: 12px; padding: 12px; border-radius: 12px; background: #1b1f3b; }
   .muted { color: #b9bce0; font-size: 12px; }
+  .center { text-align: center; }
+  .done { display: inline-block; white-space: nowrap; color: #7dffa8; font-size: 13px; font-weight: 700; margin-left: 6px; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -34,20 +39,31 @@
   <section id="busy"><p>データを引き継ぐ準備をしています…</p></section>
 
   <section id="ready" hidden>
-    <p>この端末のデータ（コイン・衣装・戦績など）を、下の引き継ぎコードで新しいアドレスに移せます。</p>
-    <div class="code" id="code"></div>
-    <a class="btn" id="open" href="https://test.tobase-game.pages.dev/">新しいアドレスで開く</a>
-    <div class="box">
-      <b>ホーム画面に追加している方へ</b><br />
-      1. 新しいアドレスを開いて、ホーム画面に追加し直してください（古いアイコンは消してかまいません）。<br />
-      2. 追加したアプリで、メニューの「設定」→「コードを入力して引き継ぐ」に、上のコードを入力すると、データを受け取れます。<br />
-      <span class="muted">コードは1回だけ使えます。30日たつと消えるので、スクリーンショットなどで控えておくと安心です。</span>
+    <div id="codewrap">
+      <p>この端末のデータ（コイン・衣装・戦績など）は、下の引き継ぎコードで新しいアドレスに移せます。</p>
+      <div class="code" id="code"></div>
+      <div class="center"><button class="btn sub small" id="copycode" type="button">コードをコピー</button><span class="done" id="copycode-ok" hidden>コピーしました</span></div>
     </div>
+
+    <!-- ホーム画面のアイコンから開いた人：アドレスをコピーして、Safari（Android は Chrome）で開き直してもらう -->
+    <div class="box" id="homebox">
+      <h2 style="margin-top:0">ホーム画面のアイコンから開いた方へ</h2>
+      <p class="muted" style="margin-top:0">このまま開くと、画面の上に余計なバーが出ます。次の手順で、新しいアドレスをホーム画面に追加し直してください。</p>
+      <ol>
+        <li><button class="btn small" id="copyurl" type="button">新しいアドレスをコピー</button><span class="done" id="copyurl-ok" hidden>コピーしました</span></li>
+        <li><b>Safari</b>（Android は <b>Chrome</b>）を開き、アドレス欄に貼り付けて開く</li>
+        <li>共有ボタン（Android はメニュー）から「<b>ホーム画面に追加</b>」</li>
+        <li id="step-code">追加したアイコンから開き、メニューの「設定」→「コードを入力して引き継ぐ」に、上のコードを入力</li>
+      </ol>
+      <p class="muted" id="code-note">コードは1回だけ使えます。30日たつと消えるので、スクリーンショットなどで控えておくと安心です。古いアイコンは、引き継げたら消してかまいません。</p>
+    </div>
+
+    <a class="btn" id="open" href="https://test.tobase-game.pages.dev/">新しいアドレスで開く</a>
     <button class="btn sub" id="renew" type="button">コードを作り直す（使ってしまったとき）</button>
   </section>
 
   <section id="fail" hidden>
-    <p id="failmsg">引き継ぎコードを作れませんでした。通信できる場所で、もう一度お試しください。</p>
+    <p>引き継ぎコードを作れませんでした。通信できる場所で、もう一度お試しください。</p>
     <button class="btn" id="retry" type="button">もう一度ためす</button>
     <a class="btn sub" id="skip" href="https://test.tobase-game.pages.dev/">データを引き継がずに新しいアドレスを開く</a>
   </section>
@@ -62,14 +78,42 @@
   var $ = function (id) { return document.getElementById(id); };
   function get(k) { try { return localStorage.getItem(P + k); } catch (e) { return null; } }
   function show(id) { ['busy', 'ready', 'fail'].forEach(function (x) { $(x).hidden = x !== id; }); }
+  // ホーム画面のアイコン（アプリのような全画面）から開いたか
+  var home = navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches);
+  var hasData = !!(get('buttobi-progress-v1') || get('buttobi-wallet-v1'));
+  var code = '';
   $('skip').href = NEW + search;
 
-  // 遊んだデータがなければ、そのまま新しいアドレスへ
-  if (!get('buttobi-progress-v1') && !get('buttobi-wallet-v1')) { location.replace(NEW + search); return; }
+  // 遊んだデータがなく、ブラウザで開いた人は、そのまま新しいアドレスへ
+  if (!hasData && !home) { location.replace(NEW + search); return; }
 
-  function ready(code) {
-    $('code').textContent = code;
-    $('open').href = NEW + search + '#xfer=' + encodeURIComponent(code);
+  function copy(text, okId) {
+    var done = function () { $(okId).hidden = false; setTimeout(function () { $(okId).hidden = true; }, 2500); };
+    var fallback = function () {
+      var t = document.createElement('textarea');
+      t.value = text; t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0';
+      document.body.appendChild(t); t.select(); t.setSelectionRange(0, text.length);
+      try { document.execCommand('copy'); done(); } catch (e) { prompt('コピーしてください', text); }
+      document.body.removeChild(t);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
+    else fallback();
+  }
+  // コピーするアドレスにはコードも付ける（貼り付けて開くと、新しいアドレスの画面にもコードが出る）
+  $('copyurl').addEventListener('click', function () { copy(NEW + search + (code ? '#xfer=' + encodeURIComponent(code) : ''), 'copyurl-ok'); });
+  $('copycode').addEventListener('click', function () { copy(code, 'copycode-ok'); });
+
+  function ready(c) {
+    code = c;
+    $('codewrap').hidden = !c;
+    $('step-code').hidden = !c;
+    $('code-note').hidden = !c;
+    $('renew').hidden = !c;
+    $('code').textContent = c;
+    $('open').href = NEW + search + (c ? '#xfer=' + encodeURIComponent(c) : '');
+    // ブラウザで開いた人には、手順の箱は出さず「新しいアドレスで開く」だけ
+    $('homebox').hidden = !home;
+    if (home) { $('open').className = 'btn sub'; $('open').textContent = 'このまま新しいアドレスで開く'; }
     show('ready');
   }
   function issue() {
@@ -84,12 +128,13 @@
       })
       .catch(function () { show('fail'); });
   }
+  $('retry').addEventListener('click', issue);
+  $('renew').addEventListener('click', issue);
+  if (!hasData) { ready(''); return; }
   // 前に作ったコードがまだ1日以上使えるなら、それを出す（開くたびに作らない）
   var saved = null;
   try { saved = JSON.parse(localStorage.getItem(MOVE_KEY) || 'null'); } catch (e) {}
   if (saved && saved.code && saved.expires > Date.now() + 86400000) ready(saved.code); else issue();
-  $('retry').addEventListener('click', issue);
-  $('renew').addEventListener('click', issue);
 })();
 </script>
 </body>
