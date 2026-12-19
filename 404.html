@@ -19,7 +19,6 @@
   ol { margin: 6px 0; padding-left: 1.4em; font-size: 14px; }
   li { margin: 6px 0; }
   .url { font-weight: 700; word-break: break-all; }
-  .code { margin: 8px 0 4px; text-align: center; font-size: 28px; font-weight: 900; letter-spacing: 2px; color: #ffd23f; }
   .btn { display: block; width: 100%; margin: 10px 0 4px; padding: 14px; border: 0; border-radius: 12px; background: #ffd23f; color: #1b1f3b;
     font: inherit; font-size: 16px; font-weight: 900; text-align: center; text-decoration: none; cursor: pointer; }
   .btn.sub { background: transparent; color: #f3f4ff; border: 1px solid #8a8fc4; font-size: 13px; font-weight: 700; padding: 10px; }
@@ -34,32 +33,29 @@
 <body>
 <main class="card">
   <h1>トバセ！は新しいアドレスに<br />引っ越しました</h1>
-  <p>新しいアドレス：<span class="url">https://tobase-game.pages.dev/</span></p>
+  <p>より安全に運営し、これからのアップデートに備えるため、アドレスを変更しました。お手数をおかけしますが、移動をお願いします。<b>データはそのまま引き継げます。</b></p>
+  <p class="muted">新しいアドレス：<span class="url">https://tobase-game.pages.dev/</span></p>
 
   <section id="busy"><p>データを引き継ぐ準備をしています…</p></section>
 
   <section id="ready" hidden>
-    <div id="codewrap">
-      <p>この端末のデータ（コイン・衣装・戦績など）は、下の引き継ぎコードで新しいアドレスに移せます。</p>
-      <div class="code" id="code"></div>
-      <div class="center"><button class="btn sub small" id="copycode" type="button">コードをコピー</button><span class="done" id="copycode-ok" hidden>コピーしました</span></div>
+    <!-- ホーム画面のアイコンから開いた人：コピーして、Safari（Android は Chrome）で開き直してもらう -->
+    <div id="homebox">
+      <h2>かんたん3ステップ</h2>
+      <ol>
+        <li>このボタンを押す<br /><button class="btn" id="copyurl" type="button">コピーする</button><span class="done" id="copyurl-ok" hidden>コピーしました</span></li>
+        <li><b>Safari</b>（Android は <b>Chrome</b>）を開き、アドレス欄に<b>貼り付けて</b>開く</li>
+        <li>共有ボタン（Android はメニュー）から「<b>ホーム画面に追加</b>」<span id="step-code">。追加したアイコンを開くと出る欄に、もう一度<b>貼り付けて</b>「受け取る」を押せば完了です</span></li>
+      </ol>
+      <p class="muted" id="code-note">古いアイコンは、移動できたら消してかまいません。</p>
     </div>
 
-    <!-- ホーム画面のアイコンから開いた人：アドレスをコピーして、Safari（Android は Chrome）で開き直してもらう -->
-    <div class="box" id="homebox">
-      <h2 style="margin-top:0">ホーム画面のアイコンから開いた方へ</h2>
-      <p class="muted" style="margin-top:0">このまま開くと、画面の上に余計なバーが出ます。次の手順で、新しいアドレスをホーム画面に追加し直してください。</p>
-      <ol>
-        <li><button class="btn small" id="copyurl" type="button">新しいアドレスをコピー</button><span class="done" id="copyurl-ok" hidden>コピーしました</span></li>
-        <li><b>Safari</b>（Android は <b>Chrome</b>）を開き、アドレス欄に貼り付けて開く</li>
-        <li>共有ボタン（Android はメニュー）から「<b>ホーム画面に追加</b>」</li>
-        <li id="step-code">追加したアイコンから開き、メニューの「設定」→「コードを入力して引き継ぐ」に、上のコードを入力</li>
-      </ol>
-      <p class="muted" id="code-note">コードは1回だけ使えます。30日たつと消えるので、スクリーンショットなどで控えておくと安心です。古いアイコンは、引き継げたら消してかまいません。</p>
+    <div id="codewrap">
+      <p class="muted">引き継ぎコード（控え）：<b id="code"></b>　1回だけ・30日間使えます。うまくいかないときは、新しいアドレスのメニューの「設定」→「コードを入力して引き継ぐ」に入力してください。</p>
     </div>
 
     <a class="btn" id="open" href="https://tobase-game.pages.dev/">新しいアドレスで開く</a>
-    <button class="btn sub" id="renew" type="button">コードを作り直す（使ってしまったとき）</button>
+    <button class="btn sub" id="renew" type="button">コードを作り直す（もう使ってしまったとき）</button>
   </section>
 
   <section id="fail" hidden>
@@ -101,7 +97,6 @@
   }
   // コピーするアドレスにはコードも付ける（貼り付けて開くと、新しいアドレスの画面にもコードが出る）
   $('copyurl').addEventListener('click', function () { copy(NEW + search + (code ? '#xfer=' + encodeURIComponent(code) : ''), 'copyurl-ok'); });
-  $('copycode').addEventListener('click', function () { copy(code, 'copycode-ok'); });
 
   function ready(c) {
     code = c;
@@ -111,9 +106,9 @@
     $('renew').hidden = !c;
     $('code').textContent = c;
     $('open').href = NEW + search + (c ? '#xfer=' + encodeURIComponent(c) : '');
-    // ブラウザで開いた人には、手順の箱は出さず「新しいアドレスで開く」だけ
+    // ブラウザで開いた人には、手順は出さず「新しいアドレスで開く」だけ
     $('homebox').hidden = !home;
-    if (home) { $('open').className = 'btn sub'; $('open').textContent = 'このまま新しいアドレスで開く'; }
+    if (home) { $('open').className = 'btn sub'; $('open').textContent = 'このまま新しいアドレスで開く（画面の上にバーが出ます）'; }
     show('ready');
   }
   function issue() {
