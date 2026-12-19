@@ -114,7 +114,9 @@
   function issue() {
     show('busy');
     var body = JSON.stringify({ v: 1, at: Date.now(), wallet: get('buttobi-wallet-v1'), progress: get('buttobi-progress-v1'),
-      settings: get('buttobi-settings-v1'), social: get('buttobi-social-v1') });
+      settings: get('buttobi-settings-v1'), social: get('buttobi-social-v1'),
+      extra: { 'buttobi-debut-seen-v1': get('buttobi-debut-seen-v1'), 'buttobi-news-seen-v1': get('buttobi-news-seen-v1'),
+        'buttobi-mission-seen-v1': get('buttobi-mission-seen-v1'), 'buttobi-install-guide-v1': get('buttobi-install-guide-v1') } });
     fetch(SERVER + '/transfer', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: body })
       .then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
       .then(function (d) {
